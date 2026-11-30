@@ -4,7 +4,7 @@ import {hasColumn} from '@/lib/schema'
 import {RegistrationError,validateRegistrationAnswers} from '@/lib/event-registration'
 import {registrationBody,registrationFailure,registrationReady} from '@/lib/event-registration-server'
 import {pageDesign,parseGuest,regNo} from '@/lib/veida'
-import {sendRegistrationConfirmation} from '@/lib/event-notify'
+import {sendRegistrationConfirmation,notifyManagersOfRegistration} from '@/lib/event-notify'
 
 async function publicForm(slug:string){
  if(!/^[a-zA-Z0-9_-]{1,120}$/.test(slug))throw new RegistrationError('הקישור אינו תקין',404)
@@ -72,6 +72,7 @@ export async function POST(req:NextRequest,ctx:{params:Promise<{slug:string}>}){
      VALUES(${r.id},${guest.name},${guest.phone},'',true,'companion',${attendeeId},${inviter},${extra}::jsonb)`
    }
    if(!result.already_registered)await sendRegistrationConfirmation({event:r,attendeeId,name:String(answers.name),phone:String(answers.phone),guest:guest?.name||null}).catch(()=>{})
+   if(!result.already_registered)await notifyManagersOfRegistration({event:r,attendeeId,answers,guest:guest?.name||null}).catch(()=>{})
   }
   // The conference page shows a registration number on its confirmation; the regular form keeps its minimal reply.
   if(r.page_design!=='veida')return NextResponse.json({ok:true,waitlisted:result.is_waitlisted})

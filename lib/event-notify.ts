@@ -35,3 +35,33 @@ export async function sendCompanionDecision(companionId:number,approved:boolean)
   await logSend(approved?'companion_approved':'companion_declined',Number(row.host_id),!!r.ok)
  }catch(e){console.error('[event-notify] companion',e instanceof Error?e.name:'error')}
 }
+
+/**
+ * Conference (page_design = veida) only: tells the system's active admins on
+ * WhatsApp that someone new registered, with the details and the running count.
+ * Best-effort like everything here — never blocks the registration.
+ */
+export async function notifyManagersOfRegistration(p:{event:Ev;attendeeId:number;answers:Record<string,unknown>;guest:string|null}){
+ try{
+  const admins=await sql`SELECT name,phone FROM users WHERE role='admin' AND status='active' AND COALESCE(phone,'')<>''`
+  if(!admins.length)return
+  const [info]=await sql`SELECT
+    (SELECT count(*)::int FROM event_attendees WHERE event_id=${p.event.id} AND companion_of IS NULL AND declined_at IS NULL) AS total,
+    (SELECT u.name FROM event_attendees a JOIN users u ON u.id=a.inviter_id WHERE a.id=${p.attendeeId}) AS inviter`
+  const a=p.answers,val=(k:string)=>String(a[k]??'').trim()
+  const lines=[
+   `📝 *נרשמ/ה חדש/ה ל${p.event.name}*`,
+   '',
+   `👤 ${val('name')}`,
+   val('phone')&&`📱 ${val('phone')}`,
+   val('city')&&`📍 ${val('city')}`,
+   val('role_org')&&`💼 ${val('role_org')}`,
+   p.guest&&`👥 מלווה: ${p.guest} (ממתין לאישור)`,
+   info?.inviter&&`✉️ הוזמן/ה ע״י ${info.inviter}`,
+   '',
+   `סה״כ נרשמים: ${info?.total??'—'} · מספר הרשמה ${regNo(p.attendeeId)}`,
+  ].filter(l=>l!==false&&l!==null&&l!==undefined&&l!==0) as string[]
+  const text=lines.join('\n').replace(/\n{3,}/g,'\n\n')
+  for(const m of admins as any[])await sendWhatsApp(m.phone,text).catch(()=>null)
+ }catch(e){console.error('[event-notify] managers',e instanceof Error?e.name:'error')}
+}
