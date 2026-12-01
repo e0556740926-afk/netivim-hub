@@ -6,6 +6,7 @@ import {sendWhatsApp,greenApi,toChatId} from '@/lib/whatsapp'
 import {regNo,whenLine} from '@/lib/veida'
 
 type Ev={id:number|string;name:string;date?:unknown;time?:string|null;location?:string|null}
+const BANNER_URL=()=>`${(process.env.NEXTAUTH_URL||'https://netivimportal.org').replace(/\/$/,'')}/veida/registration-banner.jpg`
 const first=(name:string)=>name.trim().split(/\s+/)[0]||''
 
 async function logSend(kind:string,attendeeId:number,ok:boolean){
@@ -17,8 +18,13 @@ export async function sendRegistrationConfirmation(p:{event:Ev;attendeeId:number
   const lines=[`שלום ${first(p.name)}, ההרשמה שלך ל${p.event.name} התקבלה ✓`,whenLine(p.event),`מספר הרשמה: ${regNo(p.attendeeId)}`]
   if(p.guest)lines.push(`בקשת המלווה (${p.guest}) ממתינה לאישור – נעדכן אותך כאן.`)
   lines.push('יום לפני האירוע נשלח לך פרטי הגעה וחניה.','יש שאלה על האירוע או על המסלולים? אפשר לכתוב לנו כאן.')
-  const r=await sendWhatsApp(p.phone,lines.filter(Boolean).join('\n'))
-  await logSend('confirmation',p.attendeeId,!!r.ok)
+  const text=lines.filter(Boolean).join('\n')
+  // The conference banner with the confirmation as its caption, in one message;
+  // if the image can't go out, the text still does.
+  const chatId=toChatId(p.phone)
+  const img=chatId?await greenApi('sendFileByUrl',{chatId,urlFile:BANNER_URL(),fileName:'veida.jpg',caption:text},20000).catch(()=>null):null
+  const ok=!!(img?.ok&&img.data?.idMessage)||!!(await sendWhatsApp(p.phone,text)).ok
+  await logSend('confirmation',p.attendeeId,ok)
  }catch(e){console.error('[event-notify] confirmation',e instanceof Error?e.name:'error')}
 }
 
@@ -38,8 +44,7 @@ export async function sendCompanionDecision(companionId:number,approved:boolean)
 
 /**
  * Conference (page_design = veida) only: tells the system's active admins on
- * WhatsApp that someone new registered — the conference banner with the details
- * and the running count as its caption, in a single message.
+ * WhatsApp that someone new registered, with the details and the running count.
  * Best-effort like everything here — never blocks the registration.
  */
 export async function notifyManagersOfRegistration(p:{event:Ev;attendeeId:number;answers:Record<string,unknown>;guest:string|null}){
@@ -63,14 +68,6 @@ export async function notifyManagersOfRegistration(p:{event:Ev;attendeeId:number
    `סה״כ נרשמים: ${info?.total??'—'} · מספר הרשמה ${regNo(p.attendeeId)}`,
   ].filter(l=>l!==false&&l!==null&&l!==undefined&&l!==0) as string[]
   const text=lines.join('\n').replace(/\n{3,}/g,'\n\n')
-  // The conference banner goes out with the text as its caption, in one message;
-  // if the image can't be sent, the text still goes out on its own.
-  const banner=`${(process.env.NEXTAUTH_URL||'https://netivimportal.org').replace(/\/$/,'')}/veida/registration-banner.jpg`
-  for(const m of admins as any[]){
-   const chatId=toChatId(m.phone)
-   if(!chatId)continue
-   const r=await greenApi('sendFileByUrl',{chatId,urlFile:banner,fileName:'veida.jpg',caption:text},20000).catch(()=>null)
-   if(!r?.ok||!r.data?.idMessage)await sendWhatsApp(m.phone,text).catch(()=>null)
-  }
+  for(const m of admins as any[])await sendWhatsApp(m.phone,text).catch(()=>null)
  }catch(e){console.error('[event-notify] managers',e instanceof Error?e.name:'error')}
 }
