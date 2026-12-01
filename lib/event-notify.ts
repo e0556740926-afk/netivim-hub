@@ -2,7 +2,7 @@
 // a failed notification never fails the registration that triggered it.
 import sql from '@/lib/db'
 import {logAudit} from '@/lib/audit'
-import {sendWhatsApp} from '@/lib/whatsapp'
+import {sendWhatsApp,greenApi,toChatId} from '@/lib/whatsapp'
 import {regNo,whenLine} from '@/lib/veida'
 
 type Ev={id:number|string;name:string;date?:unknown;time?:string|null;location?:string|null}
@@ -38,7 +38,8 @@ export async function sendCompanionDecision(companionId:number,approved:boolean)
 
 /**
  * Conference (page_design = veida) only: tells the system's active admins on
- * WhatsApp that someone new registered, with the details and the running count.
+ * WhatsApp that someone new registered — the conference banner with the details
+ * and the running count as its caption, in a single message.
  * Best-effort like everything here — never blocks the registration.
  */
 export async function notifyManagersOfRegistration(p:{event:Ev;attendeeId:number;answers:Record<string,unknown>;guest:string|null}){
@@ -62,6 +63,14 @@ export async function notifyManagersOfRegistration(p:{event:Ev;attendeeId:number
    `סה״כ נרשמים: ${info?.total??'—'} · מספר הרשמה ${regNo(p.attendeeId)}`,
   ].filter(l=>l!==false&&l!==null&&l!==undefined&&l!==0) as string[]
   const text=lines.join('\n').replace(/\n{3,}/g,'\n\n')
-  for(const m of admins as any[])await sendWhatsApp(m.phone,text).catch(()=>null)
+  // The conference banner goes out with the text as its caption, in one message;
+  // if the image can't be sent, the text still goes out on its own.
+  const banner=`${(process.env.NEXTAUTH_URL||'https://netivimportal.org').replace(/\/$/,'')}/veida/registration-banner.jpg`
+  for(const m of admins as any[]){
+   const chatId=toChatId(m.phone)
+   if(!chatId)continue
+   const r=await greenApi('sendFileByUrl',{chatId,urlFile:banner,fileName:'veida.jpg',caption:text},20000).catch(()=>null)
+   if(!r?.ok||!r.data?.idMessage)await sendWhatsApp(m.phone,text).catch(()=>null)
+  }
  }catch(e){console.error('[event-notify] managers',e instanceof Error?e.name:'error')}
 }
