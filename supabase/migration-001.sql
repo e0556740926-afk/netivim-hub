@@ -994,3 +994,10 @@ ALTER TABLE event_attendees ADD COLUMN IF NOT EXISTS declined_at timestamptz;
 CREATE TABLE IF NOT EXISTS event_invites (id bigserial PRIMARY KEY, event_id bigint NOT NULL REFERENCES events(id) ON DELETE CASCADE, contact_id bigint NOT NULL, inviter_id bigint, token text NOT NULL UNIQUE, sent_at timestamptz, reminded_at timestamptz, opened_at timestamptz, created_at timestamptz NOT NULL DEFAULT now(), UNIQUE(event_id, contact_id));
 ALTER TABLE msg_audiences ADD COLUMN IF NOT EXISTS source_event_id bigint;
 ALTER TABLE msg_audiences ADD COLUMN IF NOT EXISTS source_filter text;
+
+-- ── ועידת נתיבים: לוח מוזמנים בקישור בלבד /v/[token] (02.12.2026) ──
+CREATE TABLE IF NOT EXISTS veida_invitees (id bigserial PRIMARY KEY, event_id bigint NOT NULL REFERENCES events(id) ON DELETE CASCADE, name text NOT NULL, role text NOT NULL DEFAULT '', phone text NOT NULL DEFAULT '', owner text NOT NULL DEFAULT '', status text, notes text NOT NULL DEFAULT '', source text NOT NULL DEFAULT 'manual', created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(), deleted_at timestamptz);
+CREATE TABLE IF NOT EXISTS veida_boards (token text PRIMARY KEY, event_id bigint NOT NULL REFERENCES events(id) ON DELETE CASCADE, created_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS veida_invitees_event_idx ON veida_invitees(event_id) WHERE deleted_at IS NULL;
+ALTER TABLE veida_invitees ADD COLUMN IF NOT EXISTS contact_id bigint; -- contacts → board sync (each contact once, under its owner)
+CREATE UNIQUE INDEX IF NOT EXISTS veida_invitees_contact_uq ON veida_invitees(event_id, contact_id) WHERE contact_id IS NOT NULL;
