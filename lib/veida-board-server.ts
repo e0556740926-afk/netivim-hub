@@ -51,7 +51,14 @@ export async function listBoard(eventId: number) {
     attendeeId: r.id, name: r.name, phone: r.phone, role: r.role, at: r.at,
     suggestions: (m.suggestions.get(r.id) || []).slice(0, 3).map(id => byId.get(id)).filter(Boolean).map(i => ({ id: i!.id, name: i!.name, role: i!.role, owner: i!.owner })),
   }))
-  return { invitees, outside }
+  // Reconciliation with the event's registrants page: everyone there = on the list + staff + not identified (+ companions).
+  const [cnt] = await sql`SELECT count(*) FILTER (WHERE companion_of IS NOT NULL)::int AS companions, count(*)::int AS total FROM event_attendees WHERE event_id = ${eventId} AND declined_at IS NULL`
+  const summary = {
+    total: Number(cnt?.total || 0), companions: Number(cnt?.companions || 0), registrants: regs.length,
+    onList: m.used.size, staff: regs.filter(r => !m.used.has(r.id) && isStaff(r.name)).length, unidentified: outside.length,
+    manualOnly: invitees.filter(i => i.status === 'registered' && !i.registered).length,
+  }
+  return { invitees, outside, summary }
 }
 
 /** A person confirms (or rejects) that a registrant is a given invitee. */

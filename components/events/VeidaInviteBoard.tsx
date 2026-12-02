@@ -11,7 +11,8 @@ import { hebrewDate, isoDate, shortDate, weekday } from '@/lib/veida'
 import { INVITE_OWNERS, INVITE_STATUSES, STATUS_LABEL, cleanMobile, type Invitee, type InviteStatus } from '@/lib/veida-invites'
 
 type Outside = { attendeeId: number; name: string; phone: string; role: string; at: string; suggestions: { id: number; name: string; role: string; owner: string }[] }
-type Board = { event: { name: string; date: string | null; time: string | null }; invitees: Invitee[]; outside: Outside[] }
+type Summary = { total: number; companions: number; registrants: number; onList: number; staff: number; unidentified: number; manualOnly: number }
+type Board = { event: { name: string; date: string | null; time: string | null }; invitees: Invitee[]; outside: Outside[]; summary?: Summary }
 type Filters = { q: string; owner: string; status: string; phone: string; sort: string }
 const EMPTY: Filters = { q: '', owner: '', status: '', phone: '', sort: 'name' }
 const NO_OWNER = '__none'
@@ -154,6 +155,14 @@ export default function VeidaInviteBoard({ token }: { token: string }) {
           <button className={`vb-stat${f.phone === 'missing' ? ' on' : ''}`} aria-pressed={f.phone === 'missing'} onClick={() => setFilter('phone', 'missing')}><b>{counts.nophone}</b><span><i className="vb-dot" data-s="nophone" />חסר טלפון</span></button>
         </section>
 
+        {data.summary && <p className="vb-recon">
+          <b>בדף ההרשמה במערכת: {data.summary.total}</b>
+          <span>{data.summary.registrants} נרשמים{data.summary.companions ? ` + ${data.summary.companions} מלווים` : ''}</span>
+          <span>מתוכם ברשימה: {data.summary.onList}</span>
+          {data.summary.staff > 0 && <span>צוות נתיבים: {data.summary.staff}</span>}
+          {data.summary.unidentified > 0 && <span>לא זוהו: {data.summary.unidentified}</span>}
+          {data.summary.manualOnly > 0 && <button className="vb-clear" onClick={() => setF(s => ({ ...s, status: 'registered', phone: 'notreg' }))}>סומנו "נרשם" ידנית ולא נמצאו בדף ההרשמה: {data.summary.manualOnly}</button>}
+        </p>}
         <nav className="vb-owners" aria-label="סינון לפי אחראי">
           {owners.map(([o, v]) => <button key={o} className={`vb-chip${f.owner === o ? ' on' : ''}`} aria-pressed={f.owner === o} onClick={() => setFilter('owner', o)}>{o === NO_OWNER ? 'ללא אחראי' : o}<small>{v.n} · {v.coming} מגיעים</small></button>)}
         </nav>
@@ -180,7 +189,8 @@ export default function VeidaInviteBoard({ token }: { token: string }) {
           {shown.map(i => <div className="vb-row" role="row" key={i.id}>
             <div className="vb-c-name" role="cell">
               <div className="vb-name">{i.name}
-                <div>{i.registered && <span className="vb-tag" title={i.registeredAt ? `נרשם ב-${new Date(i.registeredAt).toLocaleDateString('he-IL')}` : ''}>✓ רשום בדף ההרשמה{i.registeredAs && <> · בשם {i.registeredAs}</>}
+                <div>{!i.registered && i.status === 'registered' && <span className="vb-tag warn" title="הסטטוס נבחר ידנית — לא נמצאה הרשמה בדף ההרשמה">סומן ידנית · לא בדף ההרשמה</span>}
+                  {i.registered && <span className="vb-tag" title={i.registeredAt ? `נרשם ב-${new Date(i.registeredAt).toLocaleDateString('he-IL')}` : ''}>✓ רשום בדף ההרשמה{i.registeredAs && <> · בשם {i.registeredAs}</>}
                   {i.linkedBy === 'name' && i.registeredId && <button className="vb-unlink" title="זה לא אותו אדם — לבטל את הקישור" aria-label={`ביטול הקישור של ${i.name} לנרשם ${i.registeredAs || ''}`} onClick={() => link(i.id, i.registeredId!, 'unlink', 'הקישור בוטל')}>✕</button>}</span>}
                   {(dupNames.get(norm(i.name)) || 0) > 1 && <span className="vb-tag dup">שם כפול</span>}
                   {i.source === 'contacts' && <span className="vb-tag src">מאנשי קשר</span>}</div>
