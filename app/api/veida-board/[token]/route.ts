@@ -1,7 +1,7 @@
 // Link-only invitee board for "ועידת נתיבים". Public in middleware; the token is checked here on every call.
 import { NextRequest, NextResponse } from 'next/server'
 import sql from '@/lib/db'
-import { boardEvent, boardFailure, fillPhones, listBoard, noStore, syncContacts } from '@/lib/veida-board-server'
+import { boardEvent, boardFailure, fillPhones, linkRegistrant, listBoard, noStore, syncContacts } from '@/lib/veida-board-server'
 import { BoardError, parseInviteePatch, parseNewInvitee } from '@/lib/veida-invites'
 
 type Ctx = { params: Promise<{ token: string }> }
@@ -15,12 +15,18 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
   } catch (e) { return boardFailure(e) }
 }
 
-/** Add an invitee (all fields required), or {action:'fill-phones'}. */
+/** Add an invitee (all fields required), or {action:'fill-phones'} / {action:'link'|'unlink', id, attendeeId}. */
 export async function POST(req: NextRequest, ctx: Ctx) {
   try {
     const ev = await boardEvent((await ctx.params).token), eventId = Number(ev.id)
     const body = await req.json().catch(() => null)
     if (body?.action === 'fill-phones') return NextResponse.json({ ok: true, filled: await fillPhones(eventId) }, noStore)
+    if (body?.action === 'link' || body?.action === 'unlink') {
+      const id = Number(body.id), attendeeId = Number(body.attendeeId)
+      if (!Number.isInteger(id) || id <= 0 || !Number.isInteger(attendeeId) || attendeeId <= 0) throw new BoardError('בקשה לא תקינה')
+      await linkRegistrant(eventId, id, attendeeId, body.action === 'unlink')
+      return NextResponse.json({ ok: true }, noStore)
+    }
     const v = parseNewInvitee(body)
     const [dup] = await sql`SELECT name FROM veida_invitees WHERE event_id = ${eventId} AND deleted_at IS NULL AND phone = ${v.phone} LIMIT 1`
     if (dup) throw new BoardError(`המספר כבר ברשימה (${dup.name})`, 409)

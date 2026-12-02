@@ -2,7 +2,7 @@
 import { NextResponse } from 'next/server'
 import sql from '@/lib/db'
 import { hasColumn } from '@/lib/schema'
-import { BoardError, cleanMobile, effectiveStatus, mapOwner, matchPhones, planContactSync, validBoardToken, type Invitee, type InviteStatus } from '@/lib/veida-invites'
+import { BoardError, INVITE_OWNERS, cleanMobile, nameMatch, effectiveStatus, mapOwner, matchPhones, matchRegistrants, planContactSync, validBoardToken, type Invitee, type InviteStatus } from '@/lib/veida-invites'
 
 export async function boardEvent(token: unknown) {
   if (!validBoardToken(token)) throw new BoardError('הקישור אינו תקין', 404)
@@ -11,32 +11,63 @@ export async function boardEvent(token: unknown) {
   return row as { id: number; name: string; date: unknown; time: string | null }
 }
 
-/** Live registrations of the event (main registrant rows, not cancelled), keyed by normalized phone. */
+/** Live registrations of the event: main registrants only (companions are not invitees), not cancelled. */
 async function registrations(eventId: number) {
-  const rows = await sql`SELECT name, phone, created_at FROM event_attendees WHERE event_id = ${eventId} AND companion_of IS NULL AND declined_at IS NULL`
-  const byPhone = new Map<string, { name: string; at: string }>()
-  for (const r of rows as any[]) { const p = cleanMobile(r.phone); if (p && !byPhone.has(p)) byPhone.set(p, { name: r.name, at: new Date(r.created_at).toISOString() }) }
-  return byPhone
+  const rows = await sql`SELECT id, name, phone, created_at, COALESCE(registration_answers->>'role_org', '') AS role
+    FROM event_attendees WHERE event_id = ${eventId} AND companion_of IS NULL AND declined_at IS NULL ORDER BY id`
+  return (rows as any[]).map(r => ({ id: Number(r.id), name: String(r.name || ''), phone: cleanMobile(r.phone), role: String(r.role || ''), at: new Date(r.created_at).toISOString() }))
 }
 
 export async function listBoard(eventId: number) {
+  const linkCols = await hasColumn('veida_invitees', 'attendee_id')
   const [rows, regs] = await Promise.all([
-    sql`SELECT id, name, role, phone, owner, status, notes, source, created_at FROM veida_invitees WHERE event_id = ${eventId} AND deleted_at IS NULL ORDER BY id`,
+    linkCols
+      ? sql`SELECT id, name, role, phone, owner, status, notes, source, created_at, attendee_id, rejected_attendees FROM veida_invitees WHERE event_id = ${eventId} AND deleted_at IS NULL ORDER BY id`
+      : sql`SELECT id, name, role, phone, owner, status, notes, source, created_at FROM veida_invitees WHERE event_id = ${eventId} AND deleted_at IS NULL ORDER BY id`,
     registrations(eventId),
   ])
-  const invited = new Set<string>()
-  const invitees: Invitee[] = (rows as any[]).map(r => {
-    const reg = r.phone ? regs.get(r.phone) : undefined
-    if (r.phone) invited.add(r.phone)
+  const list = (rows as any[]).map(r => ({ ...r, id: Number(r.id), attendeeId: r.attendee_id == null ? null : Number(r.attendee_id), rejected: (r.rejected_attendees || []).map(Number) }))
+  const m = matchRegistrants(list, regs)
+  // Persist new automatic links (and fill an empty phone from the registration) — best-effort.
+  if (linkCols) for (const l of m.newLinks) {
+    const reg = regs.find(r => r.id === l.attendeeId)
+    try { await sql`UPDATE veida_invitees SET attendee_id = ${l.attendeeId}, phone = CASE WHEN phone = '' THEN ${reg?.phone || ''} ELSE phone END, updated_at = now() WHERE id = ${l.inviteeId} AND attendee_id IS NULL` } catch { /* shown as linked anyway */ }
+  }
+  const regById = new Map(regs.map(r => [r.id, r]))
+  const invitees: Invitee[] = list.map(r => {
+    const hit = m.byInvitee.get(r.id), reg = hit ? regById.get(hit.regId) : undefined
+    const filled = !r.phone && reg && m.newLinks.some(l => l.inviteeId === r.id) ? reg.phone : r.phone
     return {
-      id: Number(r.id), name: r.name, role: r.role, phone: r.phone, owner: r.owner, notes: r.notes, source: r.source,
+      id: r.id, name: r.name, role: r.role, phone: filled, owner: r.owner, notes: r.notes, source: r.source,
       status: effectiveStatus((r.status as InviteStatus) || null, !!reg), registered: !!reg, registeredAt: reg?.at ?? null,
+      registeredAs: reg && reg.name.trim() !== String(r.name).trim() ? reg.name : null, registeredId: reg?.id ?? null, linkedBy: hit ? hit.by : null,
       createdAt: new Date(r.created_at).toISOString(),
     }
   })
-  // People who registered on the event page but are not on the invitee list.
-  const outside = [...regs.entries()].filter(([p]) => !invited.has(p)).map(([phone, r]) => ({ name: r.name, phone, at: r.at }))
+  // Registered on the event page but not matched to anyone on the list. Staff (the board's owners) are left out.
+  const byId = new Map(invitees.map(i => [i.id, i]))
+  const isStaff = (n: string) => !!mapOwner(n) || INVITE_OWNERS.some(o => nameMatch(o, n) === 2)
+  const outside = regs.filter(r => !m.used.has(r.id) && !isStaff(r.name)).map(r => ({
+    attendeeId: r.id, name: r.name, phone: r.phone, role: r.role, at: r.at,
+    suggestions: (m.suggestions.get(r.id) || []).slice(0, 3).map(id => byId.get(id)).filter(Boolean).map(i => ({ id: i!.id, name: i!.name, role: i!.role, owner: i!.owner })),
+  }))
   return { invitees, outside }
+}
+
+/** A person confirms (or rejects) that a registrant is a given invitee. */
+export async function linkRegistrant(eventId: number, inviteeId: number, attendeeId: number, reject = false) {
+  if (!await hasColumn('veida_invitees', 'attendee_id')) throw new BoardError('הקישור עדיין לא זמין, נסו שוב בעוד דקה', 503)
+  const [reg] = await sql`SELECT id, phone FROM event_attendees WHERE id = ${attendeeId} AND event_id = ${eventId} AND companion_of IS NULL LIMIT 1`
+  if (!reg) throw new BoardError('הנרשם לא נמצא', 404)
+  const [row] = reject
+    ? await sql`UPDATE veida_invitees SET rejected_attendees = array_append(array_remove(rejected_attendees, ${attendeeId}::bigint), ${attendeeId}::bigint),
+        attendee_id = CASE WHEN attendee_id = ${attendeeId} THEN NULL ELSE attendee_id END, updated_at = now()
+        WHERE id = ${inviteeId} AND event_id = ${eventId} AND deleted_at IS NULL RETURNING id`
+    : await sql`UPDATE veida_invitees SET attendee_id = ${attendeeId}, rejected_attendees = array_remove(rejected_attendees, ${attendeeId}::bigint),
+        phone = CASE WHEN phone = '' THEN ${cleanMobile(reg.phone)} ELSE phone END, updated_at = now()
+        WHERE id = ${inviteeId} AND event_id = ${eventId} AND deleted_at IS NULL RETURNING id`
+  if (!row) throw new BoardError('מוזמן לא נמצא', 404)
+  if (!reject) await sql`UPDATE veida_invitees SET attendee_id = NULL WHERE event_id = ${eventId} AND attendee_id = ${attendeeId} AND id <> ${inviteeId}`
 }
 
 /**

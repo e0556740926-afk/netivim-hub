@@ -1001,3 +1001,7 @@ CREATE TABLE IF NOT EXISTS veida_boards (token text PRIMARY KEY, event_id bigint
 CREATE INDEX IF NOT EXISTS veida_invitees_event_idx ON veida_invitees(event_id) WHERE deleted_at IS NULL;
 ALTER TABLE veida_invitees ADD COLUMN IF NOT EXISTS contact_id bigint; -- contacts → board sync (each contact once, under its owner)
 CREATE UNIQUE INDEX IF NOT EXISTS veida_invitees_contact_uq ON veida_invitees(event_id, contact_id) WHERE contact_id IS NOT NULL;
+
+-- registrants ↔ invitees: confirmed/auto link by name, and links a person rejected (02.12.2026)
+ALTER TABLE veida_invitees ADD COLUMN IF NOT EXISTS attendee_id bigint;
+ALTER TABLE veida_invitees ADD COLUMN IF NOT EXISTS rejected_attendees bigint[] NOT NULL DEFAULT '{}';

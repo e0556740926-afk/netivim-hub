@@ -10,7 +10,8 @@ import { uiMutation, uiRequest } from '@/lib/ui-request'
 import { hebrewDate, isoDate, shortDate, weekday } from '@/lib/veida'
 import { INVITE_OWNERS, INVITE_STATUSES, STATUS_LABEL, cleanMobile, type Invitee, type InviteStatus } from '@/lib/veida-invites'
 
-type Board = { event: { name: string; date: string | null; time: string | null }; invitees: Invitee[]; outside: { name: string; phone: string; at: string }[] }
+type Outside = { attendeeId: number; name: string; phone: string; role: string; at: string; suggestions: { id: number; name: string; role: string; owner: string }[] }
+type Board = { event: { name: string; date: string | null; time: string | null }; invitees: Invitee[]; outside: Outside[] }
 type Filters = { q: string; owner: string; status: string; phone: string; sort: string }
 const EMPTY: Filters = { q: '', owner: '', status: '', phone: '', sort: 'name' }
 const NO_OWNER = '__none'
@@ -83,6 +84,10 @@ export default function VeidaInviteBoard({ token }: { token: string }) {
       await uiMutation(`${api}?id=${i.id}`, 'DELETE')
       say(`${i.name} הוסר/ה מהרשימה`, { undo: async () => { setToast(null); try { await uiMutation(`${api}?id=${i.id}&restore=1`, 'DELETE'); load() } catch { say('השחזור נכשל', { err: true }) } } })
     } catch (e) { load(); say(e instanceof Error ? e.message : 'המחיקה נכשלה', { err: true }) }
+  }
+  async function link(inviteeId: number, attendeeId: number, action: 'link' | 'unlink', label: string) {
+    try { await uiMutation(api, 'POST', { action, id: inviteeId, attendeeId }); await load(); say(label) }
+    catch (e) { say(e instanceof Error ? e.message : 'הפעולה נכשלה', { err: true }) }
   }
   async function fillPhones() {
     if (filling) return
@@ -175,7 +180,8 @@ export default function VeidaInviteBoard({ token }: { token: string }) {
           {shown.map(i => <div className="vb-row" role="row" key={i.id}>
             <div className="vb-c-name" role="cell">
               <div className="vb-name">{i.name}
-                <div>{i.registered && <span className="vb-tag" title={i.registeredAt ? `נרשם ב-${new Date(i.registeredAt).toLocaleDateString('he-IL')}` : ''}>✓ רשום בדף ההרשמה</span>}
+                <div>{i.registered && <span className="vb-tag" title={i.registeredAt ? `נרשם ב-${new Date(i.registeredAt).toLocaleDateString('he-IL')}` : ''}>✓ רשום בדף ההרשמה{i.registeredAs && <> · בשם {i.registeredAs}</>}
+                  {i.linkedBy === 'name' && i.registeredId && <button className="vb-unlink" title="זה לא אותו אדם — לבטל את הקישור" aria-label={`ביטול הקישור של ${i.name} לנרשם ${i.registeredAs || ''}`} onClick={() => link(i.id, i.registeredId!, 'unlink', 'הקישור בוטל')}>✕</button>}</span>}
                   {(dupNames.get(norm(i.name)) || 0) > 1 && <span className="vb-tag dup">שם כפול</span>}
                   {i.source === 'contacts' && <span className="vb-tag src">מאנשי קשר</span>}</div>
               </div>
@@ -194,10 +200,14 @@ export default function VeidaInviteBoard({ token }: { token: string }) {
           </div>)}
         </div>
 
-        {data.outside.length > 0 && <details className="vb-out">
-          <summary>נרשמו בדף ההרשמה ואינם ברשימת המוזמנים ({data.outside.length})<small>לחצו לפתיחה</small></summary>
-          <ul>{data.outside.map(o => <li key={o.phone}><span><b>{o.name}</b><em>{prettyPhone(o.phone)}</em></span>
-            <button className="vb-btn vb-ghost" onClick={() => setAdding({ name: o.name, phone: o.phone, status: 'registered' })}>הוספה לרשימה</button></li>)}</ul>
+        {data.outside.length > 0 && <details className="vb-out" open>
+          <summary>נרשמו בדף ההרשמה ולא זוהו ברשימת המוזמנים ({data.outside.length})<small>מלווים ואנשי הצוות לא מוצגים כאן</small></summary>
+          <ul>{data.outside.map(o => <li key={o.attendeeId}>
+            <span className="vb-out-who"><b>{o.name}</b>{o.phone && <em>{prettyPhone(o.phone)}</em>}{o.role && <small>{o.role}</small>}</span>
+            <span className="vb-out-act">
+              {o.suggestions.map(c => <button key={c.id} className="vb-btn vb-sugg" onClick={() => link(c.id, o.attendeeId, 'link', `${o.name} קושר/ה ל${c.name}`)} title={[c.role, c.owner].filter(Boolean).join(' · ')}>זה {c.name}?</button>)}
+              <button className="vb-btn vb-ghost" onClick={() => setAdding({ name: o.name, phone: o.phone, role: o.role, status: 'registered' })}>הוספה לרשימה</button>
+            </span></li>)}</ul>
         </details>}
       </>}
     </div>

@@ -5,6 +5,7 @@ export const INVITE_OWNERS = ['עידן גרסון', 'אלעזר מיארה', '�
 
 export const INVITE_STATUSES = [
   { key: 'invited', label: 'נשלחה הזמנה ראשונית' },
+  { key: 'asked', label: 'התבקש להירשם ואמר שיירשם' },
   { key: 'registered', label: 'נרשם' },
   { key: 'confirmed', label: 'אישר הגעה' },
   { key: 'reminded', label: 'תוזכר' },
@@ -17,12 +18,12 @@ export function isOwner(v: unknown): boolean { return typeof v === 'string' && (
 
 export type Invitee = {
   id: number; name: string; role: string; phone: string; owner: string; status: InviteStatus | null; notes: string
-  registered: boolean; registeredAt: string | null; source: string; createdAt: string
+  registered: boolean; registeredAt: string | null; registeredAs: string | null; registeredId: number | null; linkedBy: 'phone' | 'name' | null; source: string; createdAt: string
 }
 
-/** A registration on the event page outranks "invited"/"reminded"/no status; a manual choice of anything else stands. */
+/** A registration on the event page outranks "invited"/"asked"/"reminded"/no status; a manual choice of anything else stands. */
 export function effectiveStatus(stored: InviteStatus | null, registered: boolean): InviteStatus | null {
-  if (registered && (stored === null || stored === 'invited' || stored === 'reminded')) return 'registered'
+  if (registered && (stored === null || stored === 'invited' || stored === 'asked' || stored === 'reminded')) return 'registered'
   return stored
 }
 
@@ -97,6 +98,110 @@ export function planContactSync(invitees: SyncInvitee[], contacts: SyncContact[]
     else inserts.push({ contactId: c.id, name, role: String(c.role ?? '').replace(/\s+/g, ' ').trim().slice(0, 200), phone, owner: c.owner })
   }
   return { links, inserts }
+}
+
+// ── Registrants ↔ invitees: the registration name is often not the name on the list
+// ("אלי דן" registers as "אליהו דן", "חורוזובסקי" as "חורזבסקי").
+
+/** Short / long forms of the same first name. Both directions are checked. */
+const NICK: Record<string, string[]> = {
+  'אלי': ['אליהו', 'אליעזר', 'אליאור', 'אליקים', 'אלימלך'], 'יוסי': ['יוסף'], 'איציק': ['יצחק'], 'מוטי': ['מרדכי'], 'שימי': ['שמעון'],
+  'מוישי': ['משה'], 'מושי': ['משה'], 'דובי': ['דב', 'דוב'], 'בני': ['בנימין', 'בניהו'], 'אבי': ['אברהם', 'אביחי', 'אביעד', 'אבישי'], 'רפי': ['רפאל'],
+  'בנצי': ['בן ציון', 'בנציון'], 'צדוקי': ['צדוק'], 'שלומי': ['שלמה'], 'קובי': ['יעקב'], 'יענקי': ['יעקב'], 'חיימי': ['חיים'], 'שמוליק': ['שמואל'],
+  'דודי': ['דוד'], 'רמי': ['רחמים', 'אברהם'], 'זאבי': ['זאב'], 'נחום': ['תנחום'], 'אהרון': ['אהרן'], 'סיוון': ['סיון'], 'נועם': ['נעם'],
+  'יהונתן': ['יונתן'], 'עמנואל': ['עימנואל'], 'אפי': ['אפרים'], 'גבי': ['גבריאל'], 'צבי': ['הירש'], 'ישראל': ['שרולי', 'שרוליק'],
+}
+function sameFirst(a: string, b: string) {
+  if (a === b) return true
+  if (NICK[a]?.includes(b) || NICK[b]?.includes(a)) return true
+  return false
+}
+export function editDistance(a: string, b: string) {
+  const m = a.length, n = b.length
+  if (Math.abs(m - n) > 3) return 9
+  let prev = Array.from({ length: n + 1 }, (_, j) => j)
+  for (let i = 1; i <= m; i++) {
+    const cur = [i]
+    for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1))
+    prev = cur
+  }
+  return prev[n]
+}
+/** Spelling variants: drop vav/yod (matres lectionis) and geresh so "חורוזובסקי"≈"חורזבסקי", "זיגדון"≈"זגדון". */
+const skeleton = (w: string) => w.replace(/[וי]/g, '')
+function sameSurname(a: string, b: string) {
+  if (a === b || skeleton(a) === skeleton(b)) return true
+  return a.length >= 5 && b.length >= 5 && editDistance(a, b) <= 1
+}
+function splitName(v: string) { const w = nameKey(v).split(' ').filter(Boolean); return { first: w[0] || '', last: w.length > 1 ? w[w.length - 1] : '', words: w } }
+
+/** 2 = same person for sure (auto-link), 1 = likely, show as a suggestion, 0 = no. */
+export function nameMatch(invitee: string, registrant: string): 0 | 1 | 2 {
+  const a = splitName(invitee), b = splitName(registrant)
+  if (!a.first || !b.first) return 0
+  if (a.words.join(' ') === b.words.join(' ')) return 2
+  if (a.last && b.last) {
+    const sur = sameSurname(a.last, b.last), first = sameFirst(a.first, b.first) || skeleton(a.first) === skeleton(b.first)
+    if (sur && first) return 2
+    if (sur && a.last.length >= 3) return 1 // same family name, different first name — e.g. two people from one family
+    if (first && editDistance(a.last, b.last) <= 2) return 1
+  }
+  // One side is a first name only ("אפרים", "נתן"): never auto.
+  if (!a.last || !b.last) return sameFirst(a.first, b.first) ? 1 : 0
+  return 0
+}
+
+const COMMON = new Set(['רכז', 'רכזת', 'מנהל', 'מנהלת', 'נוער', 'קידום', 'ישיבת', 'עמותת', 'בעמותה', 'תוכנית', 'תכנית', 'ראש', 'סגן', 'חרדים', 'חרדי', 'מחלקת', 'תחום', 'בעיר', 'עיריית'])
+/** Same first name and a distinctive word shared between the invitee's name/role and the registrant's role ("עומר זרקור" ↔ "…תכנית זרקור"). */
+export function roleHint(inv: { name: string; role: string }, reg: { name: string; role: string }) {
+  const a = splitName(inv.name), b = splitName(reg.name)
+  if (!a.first || !sameFirst(a.first, b.first)) return false
+  const words = (v: string) => new Set(nameKey(v).split(' ').filter(w => w.length >= 3 && !COMMON.has(w)))
+  const theirs = words(reg.role)
+  return [...words(`${inv.name} ${inv.role}`)].some(w => w !== a.first && theirs.has(w))
+}
+
+type MInv = { id: number; name: string; role: string; phone: string; attendeeId: number | null; rejected: number[] }
+type MReg = { id: number; name: string; phone: string; role: string }
+/**
+ * Which registrant is which invitee. Phone match first, then a confirmed link (attendee_id), then names:
+ * a name match of 2 that points to one free invitee (and that invitee to only this registrant) is linked automatically;
+ * weaker or ambiguous candidates come back as suggestions for a person to confirm.
+ */
+export function matchRegistrants(invitees: MInv[], regs: MReg[]) {
+  const byInvitee = new Map<number, { regId: number; by: 'phone' | 'name' }>()
+  const used = new Set<number>()
+  const regById = new Map(regs.map(r => [r.id, r]))
+  for (const i of invitees) {
+    if (!i.phone) continue
+    const r = regs.find(r => !used.has(r.id) && cleanMobile(r.phone) === i.phone)
+    if (r) { byInvitee.set(i.id, { regId: r.id, by: 'phone' }); used.add(r.id) }
+  }
+  for (const i of invitees) {
+    if (byInvitee.has(i.id) || !i.attendeeId || !regById.has(i.attendeeId) || used.has(i.attendeeId)) continue
+    byInvitee.set(i.id, { regId: i.attendeeId, by: 'name' }); used.add(i.attendeeId)
+  }
+  const free = () => invitees.filter(i => !byInvitee.has(i.id))
+  const newLinks: { inviteeId: number; attendeeId: number }[] = []
+  const suggestions = new Map<number, number[]>()
+  const pending = regs.filter(r => !used.has(r.id))
+  const strong = new Map<number, number[]>()
+  for (const r of pending) strong.set(r.id, free().filter(i => !i.rejected.includes(r.id) && nameMatch(i.name, r.name) === 2).map(i => i.id))
+  for (const r of pending) {
+    const c = strong.get(r.id) || []
+    if (c.length !== 1) continue
+    const inv = c[0]
+    // the invitee must not be the strong match of another registrant too
+    if ([...strong.entries()].some(([rid, ids]) => rid !== r.id && ids.includes(inv))) continue
+    byInvitee.set(inv, { regId: r.id, by: 'name' }); used.add(r.id); newLinks.push({ inviteeId: inv, attendeeId: r.id })
+  }
+  for (const r of regs) {
+    if (used.has(r.id)) continue
+    const c = free().filter(i => !i.rejected.includes(r.id)).map(i => ({ id: i.id, s: Math.max(nameMatch(i.name, r.name), roleHint(i, r) ? 1 : 0) })).filter(x => x.s > 0)
+      .sort((x, y) => y.s - x.s).slice(0, 4).map(x => x.id)
+    if (c.length) suggestions.set(r.id, c)
+  }
+  return { byInvitee, used, newLinks, suggestions }
 }
 
 export class BoardError extends Error { constructor(message: string, public status = 400) { super(message) } }
