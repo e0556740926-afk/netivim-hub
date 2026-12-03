@@ -1042,3 +1042,72 @@ CREATE TABLE IF NOT EXISTS oauth_tokens (
   revoked_at         timestamptz
 );
 CREATE INDEX IF NOT EXISTS oauth_tokens_user_idx ON oauth_tokens (user_id);
+
+-- ── Privacy & consent for event registrants (Dec 2026) ─────────────
+-- Plan: "נרשמים לאירועים — הודעת בוט, פרטיות והסכמה". Additive only.
+-- The exact wording shown to a person when they consented, versioned.
+CREATE TABLE IF NOT EXISTS consent_texts (
+  id serial PRIMARY KEY,
+  kind text NOT NULL,                 -- 'marketing' | 'notice' | 'companion'
+  version integer NOT NULL,
+  text text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (kind, version)
+);
+ALTER TABLE msg_consents ADD COLUMN IF NOT EXISTS consent_text_id integer;
+ALTER TABLE msg_consents ADD COLUMN IF NOT EXISTS form_ref text NOT NULL DEFAULT '';
+ALTER TABLE msg_consents ADD COLUMN IF NOT EXISTS policy_version text NOT NULL DEFAULT '';
+ALTER TABLE event_attendees ADD COLUMN IF NOT EXISTS marketing_opt_in boolean NOT NULL DEFAULT false;
+ALTER TABLE event_attendees ADD COLUMN IF NOT EXISTS age_band text;
+ALTER TABLE event_attendees ADD COLUMN IF NOT EXISTS consent_id integer;
+ALTER TABLE event_attendees ADD COLUMN IF NOT EXISTS companion_ack boolean NOT NULL DEFAULT false;
+ALTER TABLE event_attendees ADD COLUMN IF NOT EXISTS anonymized_at timestamptz;
+ALTER TABLE event_registration_forms ADD COLUMN IF NOT EXISTS ask_age boolean NOT NULL DEFAULT false;
+-- Service messages sent to a registrant (confirmation, reminders) — one per kind, no double sends.
+CREATE TABLE IF NOT EXISTS event_messages (
+  id bigserial PRIMARY KEY,
+  attendee_id bigint NOT NULL,
+  event_id bigint NOT NULL,
+  kind text NOT NULL,
+  channel text NOT NULL DEFAULT 'whatsapp',
+  template text NOT NULL DEFAULT '',
+  ok boolean NOT NULL DEFAULT false,
+  error text NOT NULL DEFAULT '',
+  sent_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS event_messages_once_uq ON event_messages(attendee_id, kind) WHERE ok;
+CREATE INDEX IF NOT EXISTS event_messages_event_idx ON event_messages(event_id);
+-- Requests to see / fix / delete personal data (30-day answer).
+CREATE TABLE IF NOT EXISTS privacy_requests (
+  id serial PRIMARY KEY,
+  name text NOT NULL DEFAULT '',
+  phone text NOT NULL DEFAULT '',
+  email text NOT NULL DEFAULT '',
+  kind text NOT NULL DEFAULT 'access' CHECK (kind IN ('access','correct','delete','unsubscribe','other')),
+  status text NOT NULL DEFAULT 'new' CHECK (status IN ('new','in_progress','done','rejected')),
+  notes text NOT NULL DEFAULT '',
+  handled_by text NOT NULL DEFAULT '',
+  created_by text NOT NULL DEFAULT '',
+  received_at timestamptz NOT NULL DEFAULT now(),
+  closed_at timestamptz
+);
+-- Access code for the link-only conference invitee board.
+ALTER TABLE veida_boards ADD COLUMN IF NOT EXISTS access_code_hash text;
+ALTER TABLE veida_boards ADD COLUMN IF NOT EXISTS code_set_at timestamptz;
+ALTER TABLE veida_boards ADD COLUMN IF NOT EXISTS expires_at timestamptz;
+-- 'marketing' needs recorded consent; 'event_service' = only about the event they registered to.
+ALTER TABLE msg_campaigns ADD COLUMN IF NOT EXISTS purpose text NOT NULL DEFAULT 'marketing';
+-- Registration is not consent to marketing: any consent once written from an
+-- event registration is superseded by an 'unknown' row (history kept).
+INSERT INTO msg_consents (recipient_id, channel, topic, status, source, evidence, created_by)
+  SELECT DISTINCT ON (c.recipient_id, c.channel) c.recipient_id, c.channel, 'marketing', 'unknown', 'הרשמה לאירוע אינה הסכמה לדיוור', 'privacy-fix-2026-12', 'מערכת'
+  FROM msg_consents c WHERE c.topic = 'marketing' AND c.status = 'granted' AND c.evidence LIKE 'event_attendee:%'
+    AND NOT EXISTS (SELECT 1 FROM msg_consents x WHERE x.recipient_id = c.recipient_id AND x.channel = c.channel AND x.evidence = 'privacy-fix-2026-12');
+-- Confirmations already sent before event_messages existed (logged in audit_log) count as sent.
+INSERT INTO event_messages (attendee_id, event_id, kind, template, ok, sent_at)
+  SELECT DISTINCT ON (a.id) a.id, a.event_id, 'confirmation', 'legacy-audit', true, l.created_at
+  FROM audit_log l JOIN event_attendees a ON a.id = l.entity_id
+  WHERE l.entity_type = 'event_attendee' AND l.action = 'event.confirmation' AND l.summary = 'נשלח בוואטסאפ'
+  ORDER BY a.id, l.created_at ON CONFLICT DO NOTHING;
+ALTER TABLE veida_boards ADD COLUMN IF NOT EXISTS code_failures integer NOT NULL DEFAULT 0;
+ALTER TABLE veida_boards ADD COLUMN IF NOT EXISTS code_fail_at timestamptz;

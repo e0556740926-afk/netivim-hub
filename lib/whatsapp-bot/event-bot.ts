@@ -9,6 +9,7 @@ import {sendWhatsApp} from '@/lib/whatsapp'
 import {callClaude,claudeConfigured} from '@/lib/anthropic'
 import {trackKnowledgeText} from '@/lib/tracks-knowledge'
 import {regNo,whenLine} from '@/lib/veida'
+import {stopPhone} from '@/lib/privacy'
 import type {BotReply} from './types'
 export type EventReply=BotReply&{ai?:boolean}
 
@@ -98,8 +99,8 @@ export async function handleEventMessage(g:EventGuest,phoneKey:string,text:strin
  if(/^(תודה|תודה רבה|🙏|👍|ok|אוקי|סבבה)$/i.test(low))return []
  // Opt-out from campaign messages (the bot still answers if they write later).
  if(/^(הסר|הסירו|הסרה|stop)$/i.test(low)){
-  try{await sql`INSERT INTO msg_suppressions(channel,value_norm,reason,source) VALUES('whatsapp',${'+'+phoneKey},'unsubscribe','בוט אירוע') ON CONFLICT DO NOTHING`}catch{}
-  return [{text:'הוסרת מהודעות התפוצה בוואטסאפ ✓\nאם תרצו לשאול משהו – אפשר תמיד לכתוב כאן.'}]
+  try{await stopPhone(phoneKey,'בוט אירוע')}catch{}
+  return [{text:'הוסרת ✓ לא נשלח לך עוד הודעות.\nאם התכוונת לבטל את ההרשמה לאירוע, כתוב *ביטול*.'}]
  }
  if(/^(תפריט|היי|הי|שלום|start|בוקר טוב|ערב טוב|0)$/i.test(low))return [menu(g)]
  if(low==='1'||/^(פרטים|פרטי האירוע|איפה|מתי|כתובת|חניה)$/.test(low))return [{text:eventDetails(g)}]

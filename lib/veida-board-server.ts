@@ -1,14 +1,56 @@
-// Server side of the link-only invitee board (/v/[token]). The secret token in the URL is the only key.
-import { NextResponse } from 'next/server'
+// Server side of the link-only invitee board (/v/[token]). The secret token in the URL
+// plus a short access code (set at /admin/privacy) open it; the link expires after the event.
+import { NextResponse, type NextRequest } from 'next/server'
+import { createHash, createHmac, timingSafeEqual } from 'crypto'
 import sql from '@/lib/db'
 import { hasColumn } from '@/lib/schema'
-import { BoardError, INVITE_OWNERS, cleanMobile, nameMatch, effectiveStatus, mapOwner, matchPhones, matchRegistrants, planContactSync, validBoardToken, type Invitee, type InviteStatus } from '@/lib/veida-invites'
+import { BOARD_CODE_REQUIRED, BoardError, INVITE_OWNERS, cleanMobile, nameMatch, effectiveStatus, mapOwner, matchPhones, matchRegistrants, planContactSync, validBoardToken, type Invitee, type InviteStatus } from '@/lib/veida-invites'
 
-export async function boardEvent(token: unknown) {
+export const codeHash = (token: string, code: string) => createHash('sha256').update(`${token}:${code.trim()}`).digest('hex')
+const cookieName = (token: string) => `vb_${token.slice(0, 12)}`
+const pass = (token: string, hash: string) => createHmac('sha256', process.env.NEXTAUTH_SECRET || 'netivim').update(`${token}:${hash}`).digest('hex')
+
+/**
+ * The board behind a token, after checking expiry and the access code
+ * (an HttpOnly cookie set by /unlock). A board with no code set yet stays
+ * open as before, so nothing breaks until a manager sets one.
+ */
+export async function boardEvent(token: unknown, req?: NextRequest) {
   if (!validBoardToken(token)) throw new BoardError('הקישור אינו תקין', 404)
-  const [row] = await sql`SELECT e.id, e.name, e.date, e.time FROM veida_boards b JOIN events e ON e.id = b.event_id WHERE b.token = ${token} LIMIT 1`
+  const secured = await hasColumn('veida_boards', 'access_code_hash')
+  const [row] = secured
+    ? await sql`SELECT e.id, e.name, e.date, e.time, b.access_code_hash, b.expires_at FROM veida_boards b JOIN events e ON e.id = b.event_id WHERE b.token = ${token} LIMIT 1`
+    : await sql`SELECT e.id, e.name, e.date, e.time FROM veida_boards b JOIN events e ON e.id = b.event_id WHERE b.token = ${token} LIMIT 1`
   if (!row) throw new BoardError('הקישור אינו תקין', 404)
+  if (row.expires_at && new Date(row.expires_at).getTime() < Date.now()) throw new BoardError('תוקף הקישור הסתיים', 410)
+  if (row.access_code_hash) {
+    const given = req?.cookies.get(cookieName(token))?.value || ''
+    const want = pass(token, row.access_code_hash)
+    if (given.length !== want.length || !timingSafeEqual(Buffer.from(given), Buffer.from(want))) throw new BoardError(BOARD_CODE_REQUIRED, 401)
+  }
   return row as { id: number; name: string; date: unknown; time: string | null }
+}
+
+/** Checks the code (10 wrong tries → 30 minutes locked) and returns the cookie response. */
+export async function unlockBoard(token: unknown, code: unknown) {
+  if (!validBoardToken(token)) throw new BoardError('הקישור אינו תקין', 404)
+  const [b] = await sql`SELECT access_code_hash, expires_at, code_failures, code_fail_at FROM veida_boards WHERE token = ${token} LIMIT 1`
+  if (!b) throw new BoardError('הקישור אינו תקין', 404)
+  if (!b.access_code_hash) return NextResponse.json({ ok: true }, noStore)
+  if (b.expires_at && new Date(b.expires_at).getTime() < Date.now()) throw new BoardError('תוקף הקישור הסתיים', 410)
+  const recent = b.code_fail_at && Date.now() - new Date(b.code_fail_at).getTime() < 30 * 60_000
+  if (recent && Number(b.code_failures) >= 10) throw new BoardError('יותר מדי ניסיונות. נסו שוב בעוד חצי שעה.', 429)
+  const c = String(code ?? '').replace(/\D/g, '').slice(0, 12)
+  if (!c || codeHash(token, c) !== b.access_code_hash) {
+    await sql`UPDATE veida_boards SET code_failures = CASE WHEN code_fail_at > now() - interval '30 minutes' THEN code_failures + 1 ELSE 1 END, code_fail_at = now() WHERE token = ${token}`
+    await new Promise(r => setTimeout(r, 600))
+    throw new BoardError('הקוד שגוי', 403)
+  }
+  await sql`UPDATE veida_boards SET code_failures = 0 WHERE token = ${token}`
+  const res = NextResponse.json({ ok: true }, noStore)
+  const until = b.expires_at ? new Date(b.expires_at) : new Date(Date.now() + 30 * 86400_000)
+  res.cookies.set(cookieName(token), pass(token, b.access_code_hash), { httpOnly: true, secure: true, sameSite: 'strict', path: `/api/veida-board/${token}`, expires: until })
+  return res
 }
 
 /** Live registrations of the event: main registrants only (companions are not invitees), not cancelled. */

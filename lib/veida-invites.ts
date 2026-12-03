@@ -203,6 +203,8 @@ export function matchRegistrants(invitees: MInv[], regs: MReg[]) {
   }
   return { byInvitee, used, newLinks, suggestions }
 }
+/** Error text the board API returns until the access code was entered. */
+export const BOARD_CODE_REQUIRED = 'נדרש קוד גישה ללוח'
 
 export class BoardError extends Error { constructor(message: string, public status = 400) { super(message) } }
 

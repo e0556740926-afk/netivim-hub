@@ -7,9 +7,10 @@ import '@fontsource/assistant/600.css'
 import '@fontsource/assistant/800.css'
 import './veida.css'
 import {uiMutation} from '@/lib/ui-request'
+import ConsentBlock,{CompanionAck,EMPTY_CONSENT,type ConsentValue} from '@/components/privacy/ConsentBlock'
 import {hebrewDate,isIsraeliMobile,isoDate,normalizeMobile,shortDate,weekday} from '@/lib/veida'
 
-type Rec={design:string;event:{name:string;date:string|null;time:string;location:string};invite:{name:string;phone:string}|null;form:{version:number;enabled:boolean}}
+type Rec={design:string;event:{name:string;date:string|null;time:string;location:string};invite:{name:string;phone:string}|null;form:{version:number;enabled:boolean};privacy?:any}
 const TYPO:Record<string,string>={'gmial.com':'gmail.com','gmai.com':'gmail.com','gamil.com':'gmail.com','gmail.co':'gmail.com','gmail.co.il':'gmail.com','gmal.com':'gmail.com','gnail.com':'gmail.com','hotmial.com':'hotmail.com','hotmail.co':'hotmail.com','homail.com':'hotmail.com','yahho.com':'yahoo.com','yaho.com':'yahoo.com','walla.co':'walla.co.il','wala.co.il':'walla.co.il','outlok.com':'outlook.com'}
 
 function Mark({className,play}:{className?:string;play:number}){
@@ -29,6 +30,7 @@ export default function VeidaRegistration({slug,record}:{slug:string;record:Rec}
  const ev=record.event,iso=isoDate(ev.date),params=useMemo(()=>typeof window==='undefined'?new URLSearchParams():new URLSearchParams(window.location.search),[])
  const [v,setV]=useState({name:record.invite?.name||'',phone:record.invite?.phone||'',email:'',city:'',role_org:''})
  const [withGuest,setWithGuest]=useState(false),[g,setG]=useState({name:'',phone:'',role:''})
+ const [consent,setConsent]=useState<ConsentValue>(EMPTY_CONSENT),[gAck,setGAck]=useState(false)
  const [bad,setBad]=useState<Record<string,string>>({}),[sugg,setSugg]=useState(''),[ack,setAck]=useState('')
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[done,setDone]=useState<null|{no:string;waitlisted:boolean;already:boolean}>(null)
  const [key]=useState(()=>typeof crypto!=='undefined'?crypto.randomUUID():''),[website,setWebsite]=useState('')
@@ -58,7 +60,7 @@ export default function VeidaRegistration({slug,record}:{slug:string;record:Rec}
   if(v.name.trim().length<2)b.name='נא למלא שם מלא'
   if(!isIsraeliMobile(v.phone))b.phone='נא למלא מספר נייד תקין'
   const em=checkEmail(v.email);if(em)b.email=em
-  if(withGuest){if(g.name.trim().length<2)b.gname='נא למלא את שם המלווה';if(g.phone.trim()&&!isIsraeliMobile(g.phone))b.gphone='מספר לא תקין'}
+  if(withGuest){if(g.name.trim().length<2)b.gname='נא למלא את שם המלווה';if(g.phone.trim()&&!isIsraeliMobile(g.phone))b.gphone='מספר לא תקין';if(!gAck)b.gack='יש לאשר שהמלווה יודע על העברת פרטיו'}
   setBad(b);const first=Object.keys(b)[0]
   if(first)formRef.current?.querySelector<HTMLInputElement>(`[data-k="${first}"] input`)?.focus()
   return !first
@@ -70,7 +72,8 @@ export default function VeidaRegistration({slug,record}:{slug:string;record:Rec}
   try{
    const r=await uiMutation(`/api/event-registration/${encodeURIComponent(slug)}`,'POST',{version:record.form.version,key,website,invite:params.get('i')||undefined,ref:params.get('ref')||undefined,
     answers:{name:v.name.trim(),phone:normalizeMobile(v.phone),email:v.email.trim().toLowerCase(),city:v.city.trim(),role_org:v.role_org.trim()},
-    guest:withGuest?{name:g.name.trim(),phone:g.phone.trim(),role:g.role.trim()}:null})
+    guest:withGuest?{name:g.name.trim(),phone:g.phone.trim(),role:g.role.trim()}:null,
+    consent:{marketing:consent.marketing,companion_ack:withGuest&&gAck,age_band:null}})
    setDone({no:r.registrationNo||'',waitlisted:!!r.waitlisted,already:!!r.already});setPlay(p=>p+1);scrollTo({top:0,behavior:'smooth'})
   }catch(err){setError(err instanceof Error?err.message:'משהו השתבש בשליחה. נסו שוב בעוד רגע.')}finally{setBusy(false)}
  }
@@ -127,7 +130,9 @@ export default function VeidaRegistration({slug,record}:{slug:string;record:Rec}
         </div>
         {field('grole','קשר / תפקיד',<input id="vd-grole" tabIndex={withGuest?0:-1} placeholder="לדוגמה: גבאי הקהילה" value={g.role} onChange={e=>setG(s=>({...s,role:e.target.value}))}/>)}
         <p className="vd-note">הגעת המלווה תאושר מול נציג נתיבים לפני האירוע.</p>
+        <div data-k="gack"><CompanionAck checked={gAck} invalid={!!bad.gack} onChange={v=>{setGAck(v);setBad(b=>({...b,gack:''}))}}/>{bad.gack&&<span className="vd-err" role="alert">{bad.gack}</span>}</div>
        </div></div></div>
+       <ConsentBlock className="vd-consent" privacy={record.privacy} value={consent} onChange={setConsent}/>
        <div className="vd-honey" aria-hidden="true"><label>Website<input name="website" autoComplete="off" tabIndex={-1} value={website} onChange={e=>setWebsite(e.target.value)}/></label></div>
       </fieldset>
       <button className="vd-btn" type="submit" disabled={busy||!key}>{busy&&<span className="vd-spin" aria-hidden="true"/>}<span>{busy?'שומר…':'אישור הגעה'}</span></button>

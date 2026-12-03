@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { db, guard, activity, bad } from "@/lib/messaging/server"
-import { channelStatus, contentProblems } from "@/lib/messaging/core"
+import { channelStatus, contentProblems, lawProblems, purposeOf } from "@/lib/messaging/core"
 
 export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   const u = await guard(req, "view"); if (u instanceof NextResponse) return u
@@ -31,12 +31,13 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
   const content = d.content !== undefined && d.content && typeof d.content === "object" ? d.content : c.content
   const json = JSON.stringify(content)
   if (json.length > 400_000) return bad("התוכן גדול מדי")
-  const [r] = await db`UPDATE msg_campaigns SET name = ${d.name !== undefined ? String(d.name).trim().slice(0, 160) || c.name : c.name},
+  const purpose = d.purpose !== undefined ? purposeOf(d.purpose) : purposeOf(c.purpose)
+  const [r] = await db`UPDATE msg_campaigns SET name = ${d.name !== undefined ? String(d.name).trim().slice(0, 160) || c.name : c.name}, purpose = ${purpose},
       goal = ${d.goal !== undefined ? String(d.goal).slice(0, 300) : c.goal}, audience_ids = ${aud}::int[], exclude_audience_ids = ${exc}::int[],
       content = ${json}::jsonb, revision = revision + 1, updated_at = now()
     WHERE id = ${id} AND status = 'draft' AND revision = ${c.revision} RETURNING *`
   if (!r) return bad("הקמפיין השתנה בינתיים. רעננו ונסו שוב.", 409)
-  return NextResponse.json({ campaign: r, problems: contentProblems(r.channel, r.content || {}) })
+  return NextResponse.json({ campaign: r, problems: [...contentProblems(r.channel, r.content || {}), ...lawProblems(r.channel, r.content || {}, purposeOf(r.purpose))] })
 }
 
 export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { db, guard, activity, bad } from "@/lib/messaging/server"
 import { EMPTY_EMAIL, EMPTY_SMS, EMPTY_WHATSAPP } from "@/lib/messaging/render"
+import { onlyEventAudiences, purposeOf } from "@/lib/messaging/core"
 
 export async function GET(req: NextRequest) {
   const u = await guard(req, "view"); if (u instanceof NextResponse) return u
@@ -36,8 +37,11 @@ export async function POST(req: NextRequest) {
       if (src.channel === channel) content = { ...content, ...(src.content || {}) }
     }
   }
-  const [c] = await db`INSERT INTO msg_campaigns (channel, name, goal, content, audience_ids, created_by)
-    VALUES (${channel}, ${name}, ${goal}, ${JSON.stringify(content)}::jsonb, ${audienceIds}::int[], ${u.name}) RETURNING id`
+  // Opened from an event → a service message about that event by default (no marketing consent needed).
+  const purpose = d.duplicate_of ? purposeOf((await db`SELECT purpose FROM msg_campaigns WHERE id = ${Number(d.duplicate_of)}`)[0]?.purpose)
+    : (await onlyEventAudiences(db, audienceIds)) ? "event_service" : "marketing"
+  const [c] = await db`INSERT INTO msg_campaigns (channel, name, goal, content, audience_ids, created_by, purpose)
+    VALUES (${channel}, ${name}, ${goal}, ${JSON.stringify(content)}::jsonb, ${audienceIds}::int[], ${u.name}, ${purpose}) RETURNING id`
   await activity(u.name, "campaign.create", "campaign", c.id, `${channel}: ${name}`)
   return NextResponse.json({ id: c.id }, { status: 201 })
 }

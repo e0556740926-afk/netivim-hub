@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { db, guard, activity, bad } from "@/lib/messaging/server"
-import { runWorker } from "@/lib/messaging/core"
+import { runWorker, kickWaWorker } from "@/lib/messaging/core"
 
 /**
  * Re-queues only deliveries that failed. "unknown" (the provider may have
@@ -19,6 +19,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   if (!r.length) return bad("אין מסירות שנכשלו", 409)
   await db`UPDATE msg_campaigns SET status = 'queued', completed_at = NULL, updated_at = now() WHERE id = ${id}`
   await activity(u.name, "campaign.retry", "campaign", id, `${r.length} מסירות הוחזרו לתור`)
-  await runWorker(db, process.env, { campaignId: id, budgetMs: 7000 }).catch(() => {})
+  await runWorker(db, process.env, { campaignId: id, budgetMs: 7000, skip: ["whatsapp"] }).catch(() => {})
+  await kickWaWorker(db, process.env)
   return NextResponse.json({ requeued: r.length })
 }

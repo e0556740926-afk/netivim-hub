@@ -11,7 +11,9 @@ export async function GET(req:NextRequest,ctx:{params:Promise<{id:string}>}){
   const [form]=await sql`SELECT title,description,logo,fields,enabled,version FROM event_registration_forms WHERE event_id=${Number(id)}`
   const designed=await hasColumn('events','page_design')
   const [ev]=designed?await sql`SELECT page_design FROM events WHERE id=${Number(id)}`:[{}]
-  return NextResponse.json({form:form||defaultRegistration(event.name),event,available:true,design:pageDesign(ev?.page_design),designAvailable:designed},{headers:{'Cache-Control':'no-store'}})
+  const ageReady=await hasColumn('event_registration_forms','ask_age')
+  const [age]=ageReady?await sql`SELECT ask_age FROM event_registration_forms WHERE event_id=${Number(id)}`:[null]
+  return NextResponse.json({form:form||defaultRegistration(event.name),event,available:true,design:pageDesign(ev?.page_design),designAvailable:designed,askAge:!!age?.ask_age,askAgeAvailable:ageReady},{headers:{'Cache-Control':'no-store'}})
  }catch(e){return registrationFailure(e)}
 }
 export async function PUT(req:NextRequest,ctx:{params:Promise<{id:string}>}){
@@ -34,6 +36,9 @@ export async function PUT(req:NextRequest,ctx:{params:Promise<{id:string}>}){
   ) SELECT * FROM updated UNION ALL SELECT * FROM inserted`
   if(!saved)throw new RegistrationError('הטופס עודכן בחלון אחר. רעננו לפני שמירה נוספת.',409)
   if(await hasColumn('events','page_design'))await sql`UPDATE events SET page_design=${design} WHERE id=${Number(id)}`
-  return NextResponse.json({form:saved,design})
+  // "Over 18?" question (events open to young people): under 18 → event messages only, no marketing box.
+  const askAge=design!=='veida'&&body.ask_age===true
+  if(await hasColumn('event_registration_forms','ask_age'))await sql`UPDATE event_registration_forms SET ask_age=${askAge} WHERE event_id=${Number(id)}`
+  return NextResponse.json({form:saved,design,askAge})
  }catch(e){return registrationFailure(e)}
 }

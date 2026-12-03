@@ -1,0 +1,13 @@
+/* Privacy notice + consent boxes shared by every public form. Inherits the
+   host form's font and colour; only spacing and the box styling live here. */
+.pc{display:grid;gap:.7rem;margin:1rem 0 .4rem;text-align:start}
+.pc-notice{font-size:.8rem;line-height:1.65;opacity:.82;margin:0}
+.pc-notice a{color:inherit;text-decoration:underline;text-underline-offset:2px}
+.pc-check{display:flex;align-items:flex-start;gap:.55rem;font-size:.86rem;line-height:1.55;cursor:pointer}
+.pc-check input{flex:0 0 auto;width:1.05rem;height:1.05rem;margin-top:.18rem;accent-color:currentColor;cursor:pointer}
+.pc-age{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem 1.1rem;font-size:.86rem}
+.pc-age legend{font-weight:600;margin-bottom:.25rem;padding:0;float:inline-start;width:100%}
+.pc-age label{display:inline-flex;align-items:center;gap:.4rem;cursor:pointer}
+.pc-age input{accent-color:currentColor}
+.pc-fieldset{border:0;margin:0;padding:0;min-width:0}
+.pc-minor{font-size:.8rem;opacity:.8;margin:0}

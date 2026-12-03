@@ -1,6 +1,6 @@
 import type { Config } from "@netlify/functions";
 import { neon } from "@neondatabase/serverless";
-import { runWorker, type Db } from "../../lib/messaging/core";
+import { runWorker, kickWaWorker, type Db } from "../../lib/messaging/core";
 
 /**
  * Messaging-center delivery worker. Every few minutes: releases scheduled
@@ -16,7 +16,10 @@ export default async () => {
   try {
     const [t] = await sql`SELECT to_regclass('msg_campaign_recipients') IS NOT NULL AS ok`;
     if (!t?.ok) return new Response(JSON.stringify({ skipped: "migration_pending" }), { headers: { "Content-Type": "application/json" } });
-    const log = await runWorker(sql, process.env as Record<string, string | undefined>, { budgetMs: 20000 });
+    const env = process.env as Record<string, string | undefined>;
+    // WhatsApp is paced (20–40 s apart) by its own background run; email and SMS go here.
+    const log = await runWorker(sql, env, { budgetMs: 20000, skip: ["whatsapp"] });
+    await kickWaWorker(sql, env);
     if (log.claimed || log.released || log.unknown) console.log("[send-campaigns]", JSON.stringify(log));
     return new Response(JSON.stringify(log), { headers: { "Content-Type": "application/json" } });
   } catch (e: any) {

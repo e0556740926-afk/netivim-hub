@@ -4,7 +4,7 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useToast } from "@/components/ui/Toast"
 import { api, n, fmtDate, StatusPill, SetupNotice, CH_LABEL } from "@/components/messaging/ui"
-import { renderEmailHtml, personalizeHtml, personalizeText, renderSms, contentProblems, EMPTY_EMAIL, EMPTY_SMS, EMPTY_WHATSAPP, type EmailContent, type SmsContent, type WhatsappContent } from "@/lib/messaging/render"
+import { renderEmailHtml, personalizeHtml, personalizeText, renderSms, contentProblems, lawProblems, EMPTY_EMAIL, EMPTY_SMS, EMPTY_WHATSAPP, type EmailContent, type SmsContent, type WhatsappContent } from "@/lib/messaging/render"
 import { smsSegments } from "@/lib/messaging/normalize"
 import { DEFAULT_REPLIES, type ReplyOption } from "@/lib/messaging/replies"
 
@@ -32,6 +32,7 @@ function Editor({ data, reload }: { data: any; reload: () => Promise<void> }) {
   const [step, setStep] = useState(1)
   const [name, setName] = useState(c0.name)
   const [goal, setGoal] = useState(c0.goal)
+  const [purpose, setPurpose] = useState<"marketing" | "event_service">(c0.purpose === "event_service" ? "event_service" : "marketing")
   const [aud, setAud] = useState<number[]>(c0.audience_ids || [])
   const [exc, setExc] = useState<number[]>(c0.exclude_audience_ids || [])
   const [content, setContent] = useState<any>({ ...empty, ...(c0.content || {}) })
@@ -54,7 +55,7 @@ function Editor({ data, reload }: { data: any; reload: () => Promise<void> }) {
   // and saves are queued so autosave and a step change never race each other
   // with the same revision (which the server would reject as a conflict).
   const edits = useRef(0), savedEdits = useRef(0), revRef = useRef<number>(c0.revision)
-  const latest = useRef({ name, goal, aud, exc, content }); latest.current = { name, goal, aud, exc, content }
+  const latest = useRef({ name, goal, purpose, aud, exc, content }); latest.current = { name, goal, purpose, aud, exc, content }
   const queue = useRef<Promise<boolean>>(Promise.resolve(true))
   const touch = () => { edits.current++; setDirty(true) }
   const setC = (patch: any) => { setContent((c: any) => ({ ...c, ...patch })); touch() }
@@ -67,7 +68,7 @@ function Editor({ data, reload }: { data: any; reload: () => Promise<void> }) {
       setSaving(true)
       try {
         const v = latest.current
-        const r = await api(`/api/messaging/campaigns/${c0.id}`, "PATCH", { revision: revRef.current, name: v.name, goal: v.goal, audience_ids: v.aud, exclude_audience_ids: v.exc, content: v.content })
+        const r = await api(`/api/messaging/campaigns/${c0.id}`, "PATCH", { revision: revRef.current, name: v.name, goal: v.goal, purpose: v.purpose, audience_ids: v.aud, exclude_audience_ids: v.exc, content: v.content })
         revRef.current = r.campaign.revision; setRevision(r.campaign.revision)
         savedEdits.current = sentAt; setDirty(edits.current !== sentAt)
         if (!quiet) success("הטיוטה נשמרה")
@@ -79,7 +80,7 @@ function Editor({ data, reload }: { data: any; reload: () => Promise<void> }) {
   }, [c0.id, canEdit, success, toastError])
 
   // Autosave a few seconds after the last change (drafts only).
-  useEffect(() => { if (!dirty) return; const t = setTimeout(() => save(true), 2500); return () => clearTimeout(t) }, [dirty, name, goal, aud, exc, content, save])
+  useEffect(() => { if (!dirty) return; const t = setTimeout(() => save(true), 2500); return () => clearTimeout(t) }, [dirty, name, goal, purpose, aud, exc, content, save])
 
   async function go(next: number) {
     if (dirty && !(await save(true))) return
@@ -88,7 +89,7 @@ function Editor({ data, reload }: { data: any; reload: () => Promise<void> }) {
   }
   useEffect(() => { if (channel === "email") api("/api/events").then(r => setEvents((r.events || []).filter((e: any) => e.date && e.date.slice(0, 10) >= new Date().toISOString().slice(0, 10)))).catch(() => {}) }, [channel])
 
-  const problems = contentProblems(channel, content)
+  const problems = [...contentProblems(channel, content), ...lawProblems(channel, content, purpose)]
   const sample = { first_name: "ישראל", full_name: "ישראל ישראלי", unsubscribe_url: "https://example.org/unsubscribe", preferences_url: "https://example.org/preferences" }
 
   async function sendTest() {
@@ -144,6 +145,11 @@ function Editor({ data, reload }: { data: any; reload: () => Promise<void> }) {
         <label className="mc-field">שם פנימי<input value={name} onChange={e => { setName(e.target.value); touch() }} /></label>
         <label className="mc-field">ערוץ<input value={CH_LABEL[channel]} disabled /><small>לשליחה בערוץ אחר — <Link className="lw-link" href={`/admin/messaging/campaigns/new?duplicate=${c0.id}`}>שכפול לקמפיין חדש</Link> (המטרה והקהל מועתקים; התוכן נכתב מחדש לערוץ).</small></label>
         <label className="mc-field full">מטרה ופעולה מרכזית<input value={goal} onChange={e => { setGoal(e.target.value); touch() }} placeholder="למשל: הרשמה למפגש ההורים" /></label>
+        <fieldset className="mc-field full" style={{ border: 0, padding: 0, margin: 0 }}>
+          <legend style={{ fontWeight: 600, marginBottom: 6 }}>סוג ההודעה</legend>
+          <label className="mc-check"><input type="radio" name="purpose" checked={purpose === "marketing"} onChange={() => { setPurpose("marketing"); touch() }} />דיוור — עדכונים, הזמנה לאירוע אחר, קמפיין או בקשת תרומה. יגיע רק למי שסימן הסכמה לקבל דיוור, ויפתח במילה ״פרסומת״.</label>
+          <label className="mc-check"><input type="radio" name="purpose" checked={purpose === "event_service"} onChange={() => { setPurpose("event_service"); touch() }} />הודעת שירות על אירוע — תזכורת, פרטי הגעה, שינוי או ביטול, לנרשמים לאותו אירוע בלבד (קהל שיובא מאירוע). בלי הזמנה לדבר אחר.</label>
+        </fieldset>
       </div><div className="mc-stepfoot"><span /><button type="button" className="lw-btn lw-btn-primary" onClick={() => go(2)}>המשך לקהל</button></div></div>}
 
       {step === 2 && <div className="mc-split">

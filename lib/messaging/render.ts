@@ -172,3 +172,22 @@ export function contentProblems(channel: string, c: CampaignContent): string[] {
   }
   return out
 }
+
+/**
+ * Spam-law checks (סעיף 30א לחוק התקשורת) for a marketing campaign: the word
+ * "פרסומת" (or "בקשת תרומה" / "תעמולה") at the start, and a working opt-out.
+ * Service messages about an event the person registered to are exempt.
+ */
+export const AD_MARK = /(פרסומת|בקשת תרומה|תעמולה)/
+export function lawProblems(channel: string, c: CampaignContent, purpose: string): string[] {
+  if (purpose === "event_service") return []
+  const out: string[] = []
+  if (channel === "email") {
+    if (!AD_MARK.test(String(c.subject || ""))) out.push("דיוור שיווקי: שורת הנושא חייבת לפתוח במילה \"פרסומת\" (או \"בקשת תרומה\")")
+  } else {
+    const text = String(c.text || "").trim()
+    if (!AD_MARK.test(text.slice(0, 40))) out.push("דיוור שיווקי: ההודעה חייבת לפתוח במילה \"פרסומת\" (או \"בקשת תרומה\")")
+    if (channel === "whatsapp" && !/הסר/.test(text)) out.push("דיוור שיווקי בוואטסאפ: יש לכתוב בהודעה איך מסירים (למשל: להסרה השיבו \"הסר\")")
+  }
+  return out
+}

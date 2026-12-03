@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import sql from "@/lib/db";
 import { hasColumn } from "@/lib/schema";
+import { currentUser } from "@/lib/auth-server";
+import { logAudit } from "@/lib/audit";
 
 const TASK_STATUS: Record<string,string> = { todo:"לביצוע", inprogress:"בתהליך", waiting:"ממתין לתשובה", done:"בוצע" };
 const LEAD_STATUS: Record<string,string> = { new:"חדש", contacted:"יצרתי קשר", advanced:"עבר לשלב", irrelevant:"לא רלוונטי" };
@@ -103,6 +105,9 @@ export async function GET(req: NextRequest) {
     }).join(","))
   ];
   const csv = BOM + csvRows.join("\n");
+  // Every export of personal data is recorded: who, what, how many rows.
+  const me = await currentUser(req).catch(() => null);
+  await logAudit({ entityType: "setting", entityId: 0, action: "view", actorId: me?.id, actorName: me?.name, actorEmail: me?.email, summary: `ייצוא ${type}: ${rows.length} שורות` });
 
   return new NextResponse(csv, {
     headers: {

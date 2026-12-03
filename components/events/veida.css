@@ -146,3 +146,8 @@
  .vd-root *,.vd-root *::before,.vd-root *::after{animation-duration:.001ms!important;animation-delay:0s!important;transition-duration:.001ms!important}
  .vd-mark .vd-spark,.vd-mark .vd-ring{display:none}
 }
+/* privacy notice + consent (components/privacy/ConsentBlock) */
+.vd-consent{color:rgba(248,244,237,.84);margin-top:22px}
+.vd-consent .pc-check input,.vd-guest .pc-check input{accent-color:var(--gold)}
+.vd-consent .pc-notice a{color:var(--gold)}
+.vd-guest .pc-check{color:rgba(248,244,237,.84);margin-top:10px}

@@ -43,6 +43,12 @@ export default function EventsPage() {
   // Attendees/vendors management
   const [manageId, setManageId] = useState<number|null>(null)
   const [manageTab,setManageTab]=useState<"attendees"|"registration">("attendees")
+  // Deep link from the managers' WhatsApp alert: /admin/events?manage=<id>
+  const [manageParam, setManageParam] = useUrlState("manage")
+  useEffect(() => {
+    const id = Number(manageParam)
+    if (id && events.some(e => Number(e.id) === id)) { setManageTab("attendees"); setManageId(id); setManageParam("") }
+  }, [manageParam, events]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Insights
   const [showInsights, setShowInsights] = useState(false)

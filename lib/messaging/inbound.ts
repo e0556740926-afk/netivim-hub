@@ -50,9 +50,11 @@ export async function upsertCallback(db: Db, x: CallbackInput): Promise<number |
 
 /** Revokes SMS marketing for a number (reply "הסר" or 019's blacklist push). */
 export async function stopSms(db: Db, phoneE164: string, recipientId: number | null, source: string) {
+  // "הסר" stops this number on every channel — SMS, WhatsApp campaigns and event messages alike.
   await db`INSERT INTO msg_suppressions (channel, value_norm, reason, source) VALUES ('sms', ${phoneE164}, 'stop', ${source}) ON CONFLICT DO NOTHING`
+  await db`INSERT INTO msg_suppressions (channel, value_norm, reason, source) VALUES ('all', ${phoneE164}, 'stop', ${source}) ON CONFLICT DO NOTHING`
   const rid = recipientId ?? (await db`SELECT recipient_id FROM msg_endpoints WHERE kind = 'phone' AND value_norm = ${phoneE164} LIMIT 1`)[0]?.recipient_id
-  if (rid) await db`INSERT INTO msg_consents (recipient_id, channel, status, source, evidence, created_by) VALUES (${rid}, 'sms', 'revoked', 'הנמען השיב "הסר"', ${source}, 'נמען')`
+  if (rid) for (const ch of ["sms", "whatsapp"]) await db`INSERT INTO msg_consents (recipient_id, channel, status, source, evidence, created_by) VALUES (${rid}, ${ch}, 'revoked', 'הנמען השיב "הסר"', ${source}, 'נמען')`
 }
 
 export type IncomingSms = { phone: string; body: string; dest?: string; date?: string }

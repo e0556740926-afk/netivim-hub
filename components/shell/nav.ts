@@ -81,6 +81,7 @@ export function menuFor(kind: ShellKind, u: U): MenuGroup[] {
     { label: "משתמשים והרשאות", sub: "ניהול המשתמשים הקיים", path: "/admin/settings", icon: "settings" },
     { label: "בונה שדות", sub: "שדות מותאמים", path: "/admin/settings/fields", icon: "fields" },
     { label: "אוטומציות", sub: "כללי האוטומציה", path: "/admin/settings/automation", icon: "bolt" },
+    { label: "פרטיות והסכמות", sub: "מדיניות, בקשות ומחיקה", path: "/admin/settings/privacy", icon: "eye" },
     { label: "מקורות לידים", sub: "מקורות ולינקים", path: "/admin/leaderboard/sources", icon: "link" },
     { label: "ערוצי הגעה", sub: "הערוצים הקיימים", path: "/admin/leaderboard/channels", icon: "route" },
   ] })

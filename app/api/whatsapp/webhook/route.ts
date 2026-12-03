@@ -10,6 +10,11 @@ import { getBotSettings, supportPhone } from "@/lib/whatsapp-bot/settings";
 import { renderAsText } from "@/lib/whatsapp-bot/render";
 import { extractInput } from "@/lib/whatsapp-bot/extract";
 import { EVENT_BOT_SENDER, findEventGuest, handleEventMessage } from "@/lib/whatsapp-bot/event-bot";
+import { stopPhone } from "@/lib/privacy";
+
+/** "הסר" / "stop" — an opt-out, from anyone who isn't staff, handled before anything else. */
+const STOP_RE = /^\s*(הסר|הסירו|הסרה|להסיר|הסר אותי|stop|unsubscribe)\s*[.!]?\s*$/i;
+const STOP_REPLY = "הוסרת ✓ לא נשלח לך עוד הודעות.\nאם התכוונת לבטל את ההרשמה לאירוע, כתוב *ביטול*.";
 
 /**
  * Green API calls this URL (set in the instance settings, outside this
@@ -130,6 +135,17 @@ export async function POST(req: NextRequest) {
           if (to) await sendWhatsApp(to, "⚠️ *בוט נתיבים:* כפתורי הוואטסאפ נכשלו 3 פעמים ברצף וכובו אוטומטית. הבוט ממשיך לעבוד עם טקסט ממוספר. אפשר להדליק אותם שוב במסך ההגדרות.");
         }
       }
+      return ok();
+    }
+
+    // Not staff: "הסר" blocks every further message to this number (campaigns,
+    // event confirmations and reminders) — works even when the bot is off.
+    if (input?.text && STOP_RE.test(input.text)) {
+      await stopPhone(phoneKey, "וואטסאפ: הנמען השיב הסר").catch(e => console.error("[wa-webhook] stop", e));
+      const guest = await findEventGuest(phoneKey).catch(() => null);
+      if (guest) await logMessage(phoneKey, "in", input.text, waMessageId || null, guest.name || "משתתף", "bot", "text", { eventId: guest.eventId, stop: true });
+      const r = await sendWhatsApp(phoneKey, STOP_REPLY);
+      if (guest) await logMessage(phoneKey, "out", STOP_REPLY, (r as any).id || null, EVENT_BOT_SENDER, r.ok ? "sent" : "failed");
       return ok();
     }
 

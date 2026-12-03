@@ -9,6 +9,7 @@ import { logAudit } from "@/lib/audit";
 import { currentUser } from "@/lib/auth-server";
 import { createLead } from "@/lib/leads-create";
 import { isValidIsraeliId, israeliIdError } from "@/lib/israeli-id";
+import { recordMarketingConsent } from "@/lib/privacy";
 
 export async function GET(req: NextRequest) {
   const me = await currentUser(req);
@@ -84,7 +85,12 @@ export async function POST(req: NextRequest) {
     try{const referral=await resolveReferral(d.referral_token);if(!referral)return NextResponse.json({error:'הקישור אינו תקין או שפג תוקפו'},{status:400});d.coordinator_id=referral.coordinatorId;d.owner_name='';d.contact_id=referral.contactId;d.source='link';d.event_id=null}catch{return NextResponse.json({error:'לא ניתן לאמת את הקישור כרגע'},{status:503})}
   }
   const me = await currentUser(req);
+  const optIn = d.marketing_opt_in === true
+  delete d.marketing_opt_in
   const r = await createLead(d, me);
+  // The optional mailing box on the public lead forms — recorded with its wording, even for a duplicate.
+  if (optIn && !me) await recordMarketingConsent({ name: String(d.name || ""), phone: d.phone, email: d.email,
+    formRef: r.lead?.id ? `lead:${r.lead.id}` : `lead-form:${d.lead_source_id || d.event_id || d.coordinator_id || "public"}`, source: "טופס השארת פרטים" });
   if (r.duplicate) return NextResponse.json({ error: "כפילות", duplicate: r.duplicate }, { status: 409 });
   return NextResponse.json({ lead: r.lead });
 }

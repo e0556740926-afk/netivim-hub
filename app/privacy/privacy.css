@@ -1,0 +1,15 @@
+.pv{min-height:100vh;background:#f4f6f3;color:#1f2d27;font-family:"Heebo","Assistant",Arial,sans-serif;padding:32px 16px 64px}
+.pv-doc{max-width:760px;margin:0 auto;background:#fff;border-radius:18px;box-shadow:0 1px 3px rgba(16,45,67,.08);padding:36px clamp(18px,5vw,48px)}
+.pv-doc header{border-bottom:1px solid #e3e9e5;padding-bottom:18px;margin-bottom:22px}
+.pv-doc h1{font-size:clamp(24px,4vw,32px);color:#102d43;margin:0 0 6px}
+.pv-meta{font-size:14px;color:#5f6f68;margin:0}
+.pv-lead{font-size:16px;line-height:1.8;margin:0 0 8px}
+.pv-doc h2{font-size:19px;color:#183d32;margin:28px 0 8px}
+.pv-doc p,.pv-doc li{font-size:15.5px;line-height:1.85}
+.pv-doc ul{padding-inline-start:22px;margin:6px 0}
+.pv-doc table{width:100%;border-collapse:collapse;font-size:14.5px;margin:8px 0}
+.pv-doc th,.pv-doc td{border:1px solid #e3e9e5;padding:8px 10px;text-align:start;vertical-align:top}
+.pv-doc th{background:#f4f7f4;font-weight:600}
+.pv-doc a{color:#21634f}
+.pv-box{background:#edf4ee;border-radius:12px;padding:14px 16px;margin:10px 0}
+.pv-foot{margin-top:32px;font-size:13px;color:#6b7c74;border-top:1px solid #e3e9e5;padding-top:14px}

@@ -6,9 +6,9 @@ import { BoardError, parseInviteePatch, parseNewInvitee } from '@/lib/veida-invi
 
 type Ctx = { params: Promise<{ token: string }> }
 
-export async function GET(_req: NextRequest, ctx: Ctx) {
+export async function GET(req: NextRequest, ctx: Ctx) {
   try {
-    const ev = await boardEvent((await ctx.params).token)
+    const ev = await boardEvent((await ctx.params).token, req)
     await syncContacts(Number(ev.id))
     const data = await listBoard(Number(ev.id))
     return NextResponse.json({ event: { name: ev.name, date: ev.date, time: ev.time }, ...data }, noStore)
@@ -18,7 +18,7 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
 /** Add an invitee (all fields required), or {action:'fill-phones'} / {action:'link'|'unlink', id, attendeeId}. */
 export async function POST(req: NextRequest, ctx: Ctx) {
   try {
-    const ev = await boardEvent((await ctx.params).token), eventId = Number(ev.id)
+    const ev = await boardEvent((await ctx.params).token, req), eventId = Number(ev.id)
     const body = await req.json().catch(() => null)
     if (body?.action === 'fill-phones') return NextResponse.json({ ok: true, filled: await fillPhones(eventId) }, noStore)
     if (body?.action === 'link' || body?.action === 'unlink') {
@@ -39,7 +39,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
 /** Edit one invitee: {id, ...fields}. */
 export async function PATCH(req: NextRequest, ctx: Ctx) {
   try {
-    const ev = await boardEvent((await ctx.params).token), eventId = Number(ev.id)
+    const ev = await boardEvent((await ctx.params).token, req), eventId = Number(ev.id)
     const body = await req.json().catch(() => null), id = Number(body?.id)
     if (!Number.isInteger(id) || id <= 0) throw new BoardError('מוזמן לא נמצא', 404)
     const { id: _ignored, ...fields } = body
@@ -61,7 +61,7 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
 /** Remove (soft) one invitee: ?id=… ; {restore:true} in the body brings it back. */
 export async function DELETE(req: NextRequest, ctx: Ctx) {
   try {
-    const ev = await boardEvent((await ctx.params).token), eventId = Number(ev.id)
+    const ev = await boardEvent((await ctx.params).token, req), eventId = Number(ev.id)
     const id = Number(req.nextUrl.searchParams.get('id')), restore = req.nextUrl.searchParams.get('restore') === '1'
     if (!Number.isInteger(id) || id <= 0) throw new BoardError('מוזמן לא נמצא', 404)
     const [row] = restore

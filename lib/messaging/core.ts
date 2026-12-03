@@ -3,7 +3,7 @@
 // on its own and can't resolve "@/..." aliases). The DB client is passed
 // in, so this file never opens a connection by itself.
 import { normalizeRow, normalizePhone, normalizeEmail, type Channel, type NormalizedRow } from "./normalize"
-import { renderEmailHtml, personalizeHtml, personalizeText, plainTextFromEmail, renderSms, type EmailContent, EMPTY_EMAIL, EMPTY_SMS, contentProblems } from "./render"
+import { renderEmailHtml, personalizeHtml, personalizeText, plainTextFromEmail, renderSms, type EmailContent, EMPTY_EMAIL, EMPTY_SMS, contentProblems, lawProblems } from "./render"
 import { send019, sms019Missing, toLocalIL, errLabel } from "./sms019"
 
 export type Db = {
@@ -104,8 +104,8 @@ export const EVENT_FILTERS: Record<string, string> = { approved: "נרשמים �
 /**
  * Keeps an audience that was imported from an event in step with the
  * event's registrants: new registrants join, cancelled / declined ones
- * leave. Registration is the consent basis for messages about that event;
- * an existing explicit consent record (e.g. "הסר") always wins. Runs before
+ * leave. Registration is the basis for service messages about that event
+ * only (campaign purpose "event_service"); "הסר" always wins. Runs before
  * every listing, approval and scheduled release, so a campaign scheduled
  * days ahead still reaches people who registered after it was approved.
  */
@@ -131,11 +131,9 @@ export async function syncEventAudiences(db: Db, onlyAudienceId?: number) {
       if (!rid) { const [r] = await db`INSERT INTO msg_recipients (full_name, created_by) VALUES (${String(p.name || "").slice(0, 200)}, ${tag}) RETURNING id`; rid = Number(r.id) }
       for (const e of eps) await db`INSERT INTO msg_endpoints (recipient_id, kind, value_raw, value_norm, is_valid, source) VALUES (${rid}, ${e.kind}, ${String(e.raw || "")}, ${e.norm}, ${e.valid}, ${source}) ON CONFLICT (kind, value_norm) DO NOTHING`
       await db`INSERT INTO msg_audience_members (audience_id, recipient_id, added_by) VALUES (${a.id}, ${rid}, ${tag}) ON CONFLICT DO NOTHING`
-      for (const ch of ["email", "sms", "whatsapp"]) {
-        await db`INSERT INTO msg_consents (recipient_id, channel, topic, status, source, evidence, created_by)
-          SELECT ${rid}, ${ch}, 'marketing', 'granted', ${source}, ${"event_attendee:" + p.id}, ${tag}
-          WHERE NOT EXISTS (SELECT 1 FROM msg_consents c WHERE c.recipient_id = ${rid} AND c.channel = ${ch} AND c.topic = 'marketing')`
-      }
+      // No consent is written here: registering to an event is not consent to
+      // marketing. Registrants can get "event_service" campaigns about this
+      // event; marketing reaches only those who ticked the box on the form.
       keep.push(rid)
     }
     await db`DELETE FROM msg_audience_members WHERE audience_id = ${a.id} AND added_by = ${tag} AND NOT (recipient_id = ANY(${keep}::int[]))`
@@ -175,9 +173,10 @@ function eligibilitySql(onlyEligible: boolean) {
       CASE
         WHEN ep.value_norm IS NULL THEN 'no_address'
         WHEN NOT ep.is_valid THEN 'invalid'
-        WHEN EXISTS (SELECT 1 FROM msg_suppressions s WHERE s.value_norm = ep.value_norm AND s.channel IN ($4, 'all'))
+        WHEN EXISTS (SELECT 1 FROM msg_suppressions s WHERE s.value_norm IN (ep.value_norm, 'sha256:' || encode(sha256(convert_to(ep.value_norm, 'UTF8')), 'hex')) AND s.channel IN ($4, 'all'))
           OR EXISTS (SELECT 1 FROM msg_suppressions s JOIN msg_endpoints e2 ON e2.value_norm = s.value_norm
                      WHERE e2.recipient_id = ep.recipient_id AND s.channel = 'all') THEN 'suppressed'
+        WHEN $5 = 'event_service' THEN 'eligible'
         ELSE COALESCE((SELECT CASE c.status WHEN 'granted' THEN 'eligible' WHEN 'revoked' THEN 'consent_revoked' ELSE 'consent_unknown' END
                        FROM msg_consents c WHERE c.recipient_id = ep.recipient_id AND c.channel = $4 AND c.topic = 'marketing'
                        ORDER BY c.created_at DESC, c.id DESC LIMIT 1), 'consent_unknown')
@@ -189,8 +188,15 @@ function eligibilitySql(onlyEligible: boolean) {
     : "SELECT state, count(*)::int AS n FROM classified GROUP BY state"}`
 }
 
-export async function computeEligibility(db: Db, channel: Channel, audienceIds: number[], excludeIds: number[]): Promise<Eligibility> {
-  const rows = await db.query(eligibilitySql(false), [audienceIds, excludeIds, ENDPOINT_KIND[channel], channel])
+export type Purpose = "marketing" | "event_service"
+export const PURPOSES: Record<Purpose, string> = {
+  marketing: "דיוור (שיווקי) — רק למי שהסכים לקבל",
+  event_service: "הודעת שירות על האירוע — לנרשמים לאירוע בלבד",
+}
+export const purposeOf = (v: unknown): Purpose => v === "event_service" ? "event_service" : "marketing"
+
+export async function computeEligibility(db: Db, channel: Channel, audienceIds: number[], excludeIds: number[], purpose: Purpose = "marketing"): Promise<Eligibility> {
+  const rows = await db.query(eligibilitySql(false), [audienceIds, excludeIds, ENDPOINT_KIND[channel], channel, purpose])
   const by: Record<string, number> = {}
   for (const r of rows) by[r.state] = Number(r.n)
   const reasons = { no_address: by.no_address || 0, invalid: by.invalid || 0, suppressed: by.suppressed || 0, consent_revoked: by.consent_revoked || 0, consent_unknown: by.consent_unknown || 0 }
@@ -199,10 +205,10 @@ export async function computeEligibility(db: Db, channel: Channel, audienceIds: 
 }
 
 /** Freezes the recipient list at approval. Idempotent: re-running adds nobody twice. */
-export async function snapshotCampaign(db: Db, c: { id: number; channel: Channel; audience_ids: number[]; exclude_audience_ids: number[] }) {
+export async function snapshotCampaign(db: Db, c: { id: number; channel: Channel; audience_ids: number[]; exclude_audience_ids: number[]; purpose?: string }) {
   await db.query(`INSERT INTO msg_campaign_recipients (campaign_id, recipient_id, address)
-    SELECT $5, recipient_id, value_norm FROM (${eligibilitySql(true)}) q
-    ON CONFLICT (campaign_id, address) DO NOTHING`, [c.audience_ids, c.exclude_audience_ids, ENDPOINT_KIND[c.channel], c.channel, c.id])
+    SELECT $6, recipient_id, value_norm FROM (${eligibilitySql(true)}) q
+    ON CONFLICT (campaign_id, address) DO NOTHING`, [c.audience_ids, c.exclude_audience_ids, ENDPOINT_KIND[c.channel], c.channel, purposeOf(c.purpose), c.id])
   await db`UPDATE msg_campaigns SET snapshot_at = COALESCE(snapshot_at, now()) WHERE id = ${c.id}`
 }
 
@@ -375,7 +381,33 @@ async function sha(text: string) {
  * the provider, sends, and records the outcome per address. A request that
  * times out is marked "unknown" — never resent automatically.
  */
-export async function runWorker(db: Db, env: Env, opts: { budgetMs?: number; batch?: number; campaignId?: number } = {}) {
+/** Gap between two WhatsApp campaign messages from the bot number (anti-ban). */
+export const WA_GAP_MS: [number, number] = [20_000, 40_000]
+/** Campaign hours, Israel time: nothing goes out before 10:00 or after 20:00. */
+export function inSendingHours(now = new Date()) {
+  const h = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Jerusalem", hour: "2-digit", hourCycle: "h23" }).format(now))
+  return h >= 10 && h < 20
+}
+
+/**
+ * Starts the WhatsApp background sender (netlify/functions/send-wa-campaigns-background)
+ * when a WhatsApp campaign is waiting. It sends one message every 20–40 seconds
+ * for up to ~14 minutes; the next scheduled pass starts it again. Never throws.
+ */
+export async function kickWaWorker(db: Db, env: Env) {
+  try {
+    const [w] = await db`SELECT 1 AS x FROM msg_campaigns WHERE channel = 'whatsapp' AND status IN ('queued','sending') AND snapshot_at IS NOT NULL LIMIT 1`
+    if (!w || !inSendingHours()) return false
+    const origin = (env.URL || env.NEXTAUTH_URL || "").replace(/\/$/, "")
+    if (!origin) return false
+    const ctrl = new AbortController(), t = setTimeout(() => ctrl.abort(), 4000)
+    await fetch(`${origin}/.netlify/functions/send-wa-campaigns-background`, { method: "POST", signal: ctrl.signal, headers: { "x-netivim-secret": env.NEXTAUTH_SECRET || "" } }).catch(() => null)
+    clearTimeout(t)
+    return true
+  } catch { return false }
+}
+
+export async function runWorker(db: Db, env: Env, opts: { budgetMs?: number; batch?: number; campaignId?: number; only?: Channel; skip?: Channel[] } = {}) {
   const started = Date.now()
   const budget = opts.budgetMs ?? 20000
   const batch = Math.min(opts.batch ?? 100, 100)
@@ -385,7 +417,7 @@ export async function runWorker(db: Db, env: Env, opts: { budgetMs?: number; bat
   // A campaign is only picked up once its recipient snapshot exists (written
   // right after approval), so a worker pass can never "finish" it empty.
   const released = await db`UPDATE msg_campaigns SET status = 'queued', updated_at = now()
-    WHERE status = 'scheduled' AND scheduled_at <= now() AND snapshot_at IS NOT NULL RETURNING id, channel, audience_ids, exclude_audience_ids`
+    WHERE status = 'scheduled' AND scheduled_at <= now() AND snapshot_at IS NOT NULL RETURNING id, channel, audience_ids, exclude_audience_ids, purpose`
   log.released = released.length
   // A campaign scheduled days ahead on an event audience also reaches people who registered after approval.
   for (const c of released) {
@@ -407,12 +439,14 @@ export async function runWorker(db: Db, env: Env, opts: { budgetMs?: number; bat
 
   for (const c of campaigns) {
     const ch = c.channel as Channel
+    if (opts.only && ch !== opts.only) continue
+    if (opts.skip?.includes(ch)) continue
     if (!status[ch].connected) {
       await db`UPDATE msg_campaigns SET last_error = ${"הערוץ אינו מחובר — המסירה ממתינה"}, updated_at = now() WHERE id = ${c.id}`
       continue
     }
-    // WhatsApp goes out one message at a time from the bot number, so it claims small batches.
-    const take = ch === "whatsapp" ? Math.min(batch, 8) : batch
+    // WhatsApp goes out one message at a time from the bot number, 20–40 seconds apart, so it claims one row at a time.
+    const take = ch === "whatsapp" ? 1 : batch
     while (Date.now() - started < budget) {
       const claimed = await db`UPDATE msg_campaign_recipients SET status = 'sending', locked_until = now() + interval '5 minutes',
           attempts = attempts + 1, updated_at = now()
@@ -428,12 +462,12 @@ export async function runWorker(db: Db, env: Env, opts: { budgetMs?: number; bat
       const blocked = await db.query(`
         SELECT cr.id FROM msg_campaign_recipients cr
         WHERE cr.id = ANY($1::int[]) AND (
-          EXISTS (SELECT 1 FROM msg_suppressions s WHERE s.value_norm = cr.address AND s.channel IN ($2, 'all'))
+          EXISTS (SELECT 1 FROM msg_suppressions s WHERE s.value_norm IN (cr.address, 'sha256:' || encode(sha256(convert_to(cr.address, 'UTF8')), 'hex')) AND s.channel IN ($2, 'all'))
           OR EXISTS (SELECT 1 FROM msg_suppressions s JOIN msg_endpoints e ON e.value_norm = s.value_norm WHERE e.recipient_id = cr.recipient_id AND s.channel = 'all')
-          OR COALESCE((SELECT c2.status FROM msg_consents c2 WHERE c2.recipient_id = cr.recipient_id AND c2.channel = $2 AND c2.topic = 'marketing'
-                       ORDER BY c2.created_at DESC, c2.id DESC LIMIT 1), 'unknown') <> 'granted'
+          OR ($3 <> 'event_service' AND COALESCE((SELECT c2.status FROM msg_consents c2 WHERE c2.recipient_id = cr.recipient_id AND c2.channel = $2 AND c2.topic = 'marketing'
+                       ORDER BY c2.created_at DESC, c2.id DESC LIMIT 1), 'unknown') <> 'granted')
           ${hasNewsletter && ch === "email" ? `OR EXISTS (SELECT 1 FROM msg_recipients r JOIN newsletter_subscribers s ON s.id = r.newsletter_subscriber_id
-                     WHERE r.id = cr.recipient_id AND s.status <> 'active' AND lower(btrim(s.email)) = cr.address)` : ""})`, [ids, ch])
+                     WHERE r.id = cr.recipient_id AND s.status <> 'active' AND lower(btrim(s.email)) = cr.address)` : ""})`, [ids, ch, purposeOf(c.purpose)])
       const blockedSet = new Set(blocked.map(b => Number(b.id)))
       if (blockedSet.size) {
         await db`UPDATE msg_campaign_recipients SET status = 'skipped', last_error = 'הוסר או שההרשאה בוטלה לפני השליחה', locked_until = NULL, updated_at = now() WHERE id = ANY(${[...blockedSet]}::int[])`
@@ -444,7 +478,7 @@ export async function runWorker(db: Db, env: Env, opts: { budgetMs?: number; bat
 
       if (ch === "email") await deliverEmailBatch(db, env, c, toSend, log)
       else if (ch === "sms") await deliverSmsBatch(db, env, c, toSend, log)
-      else await deliverWaBatch(db, env, c, toSend, log, started + budget)
+      else if (await deliverWaBatch(db, env, c, toSend, log, started + budget) === "out_of_time") break
     }
     await finishIfDone(db, c, env)
     log.finished++
@@ -607,6 +641,10 @@ async function deliverWaBatch(db: Db, env: Env, c: any, rows: any[], log: Record
     }
     if (i < rows.length - 1) await new Promise(ok => setTimeout(ok, 1000))
   }
+  // Pace the bot number: wait 20–40 s before the next claim, or stop this pass when there's no time left for it.
+  const gap = WA_GAP_MS[0] + Math.floor(Math.random() * (WA_GAP_MS[1] - WA_GAP_MS[0]))
+  if (Date.now() + gap > deadline - 3000) return "out_of_time"
+  await new Promise(ok => setTimeout(ok, gap))
 }
 
 async function finishIfDone(db: Db, c: any, env: Env) {
@@ -633,4 +671,4 @@ async function finishIfDone(db: Db, c: any, env: Env) {
   }
 }
 
-export { contentProblems, renderSms }
+export { contentProblems, renderSms, lawProblems }

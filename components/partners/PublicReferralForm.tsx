@@ -4,6 +4,7 @@ import {useSearchParams} from 'next/navigation'
 import Image from 'next/image'
 import {isValidIsraeliId,israeliIdError} from '../../lib/israeli-id'
 import './public-referral.css'
+import ConsentBlock,{EMPTY_CONSENT,usePublicPrivacy,type ConsentValue} from '../privacy/ConsentBlock'
 
 const initial={firstName:'',lastName:'',city:'',idNumber:'',age:'',phone:'',email:'',notes:'',consent:false,isParent:false}
 
@@ -14,6 +15,7 @@ export default function PublicReferralForm({slug}:{slug:string}){
   const [error,setError]=useState(''),[busy,setBusy]=useState(false),[sent,setSent]=useState(false)
   const [form,setForm]=useState(initial)
   const [idTouched,setIdTouched]=useState(false)
+  const privacy=usePublicPrivacy(),[consent,setConsent]=useState<ConsentValue>(EMPTY_CONSENT)
   const idInvalid=idTouched&&form.idNumber!==''&&!isValidIsraeliId(form.idNumber)
   useEffect(()=>{
     const controller=new AbortController()
@@ -28,7 +30,6 @@ export default function PublicReferralForm({slug}:{slug:string}){
   async function submit(e:React.FormEvent){
     e.preventDefault();if(!owner||busy)return
     if(!form.firstName.trim()||!form.phone.trim()){setError('יש למלא שם פרטי וטלפון ליצירת קשר');return}
-    if(!form.consent){setError('יש לסמן את אישור קבלת העדכונים להמשך');return}
     if(form.idNumber&&!isValidIsraeliId(form.idNumber)){setIdTouched(true);setError(israeliIdError);return}
     setBusy(true);setError('')
     try{
@@ -36,7 +37,7 @@ export default function PublicReferralForm({slug}:{slug:string}){
         coordinator_id:owner.type==='coordinator'?owner.id:null,owner_name:owner.type==='admin'?owner.name:'',
         name:[form.firstName.trim(),form.lastName.trim()].filter(Boolean).join(' '),phone:form.phone.trim(),
         city:form.city.trim(),email:form.email.trim(),id_number:form.idNumber.trim(),age:form.age?Number(form.age):null,
-        source:'link',interest:'training',notes:form.notes.trim(),is_parent:form.isParent,...(token?{referral_token:token}:{})
+        source:'link',interest:'training',notes:form.notes.trim(),is_parent:form.isParent,marketing_opt_in:consent.marketing,...(token?{referral_token:token}:{})
       })})
       const d=await r.json().catch(()=>null)
       if(r.status===409&&d?.error==='כפילות'){setSent(true);return}
@@ -66,10 +67,10 @@ export default function PublicReferralForm({slug}:{slug:string}){
           <div className="public-referral-row"><label>תעודת זהות<input name="id_number" type="text" inputMode="numeric" autoComplete="off" minLength={9} maxLength={9} pattern="[0-9]{9}" title="9 ספרות, כולל אפסים בתחילת המספר" value={form.idNumber} onChange={e=>change('idNumber',e.target.value)} onBlur={()=>setIdTouched(true)} aria-invalid={idInvalid} aria-describedby={idInvalid?'referral-id-error':undefined} placeholder="9 ספרות" dir="ltr"/>{idInvalid&&<small id="referral-id-error" className="public-referral-id-error" role="alert">{israeliIdError}</small>}</label><label>אימייל<input name="email" type="email" autoComplete="email" maxLength={254} value={form.email} onChange={e=>change('email',e.target.value)} placeholder="name@example.com"/></label></div>
           <label>הערות<textarea name="notes" rows={3} maxLength={4000} value={form.notes} onChange={e=>change('notes',e.target.value)} placeholder="פרטים נוספים שתרצו להוסיף"/></label>
           <label className="public-referral-check"><input type="checkbox" checked={form.isParent} onChange={e=>change('isParent',e.target.checked)}/>אני הורה, פונה בשם בני/בתי</label>
-          <label className="public-referral-check"><input type="checkbox" required checked={form.consent} onChange={e=>change('consent',e.target.checked)}/>אני מאשר/ת קבלת עדכונים ומידע מנתיבים</label>
+          <ConsentBlock className="public-referral-consent" privacy={privacy} kind="lead_notice" value={consent} onChange={setConsent}/>
           {error&&<p className="public-referral-error" role="alert">{error}</p>}
           <button type="submit" disabled={busy||resolving||!owner}>{busy?'שולחים את הפרטים…':resolving?'טוענים את הקישור…':'שליחה'}<span aria-hidden="true">←</span></button>
-          <p className="public-referral-privacy">הפרטים יועברו לצוות נתיבים לצורך טיפול בפנייה ויצירת קשר.</p>
+          
         </form>}
       </>}
     </section>

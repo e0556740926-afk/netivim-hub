@@ -155,6 +155,7 @@ export default function SettingsPage() {
       <a href="/admin/settings/fields" className="ui-card"><b>שדות מותאמים</b><span>שדות, רשימות והרשאות תצוגה</span></a>
       <a href="/admin/settings/automation" className="ui-card"><b>אוטומציות</b><span>תזמונים וכללי טיפול</span></a>
       <a href="/admin/settings/whatsapp-bot" className="ui-card"><b>בוט וואטסאפ</b><span>חיבור, תזכורות ויומן שיחות</span></a>
+      <a href="/admin/settings/privacy" className="ui-card"><b>פרטיות והסכמות</b><span>מדיניות, אישורי הרשמה, בקשות ומחיקה</span></a>
     </nav>
 
     {notice && <div onClick={()=>setNotice("")} className={`mb-4 px-4 py-2.5 rounded-[10px] text-sm font-semibold cursor-pointer border ${notice.startsWith("✓")?"bg-[#edf4eb] border-[#c8dac7] text-[#28634e]":"bg-[#FFF0F0] border-[#f0c9ce] text-[#a74450]"}`}>{notice}</div>}

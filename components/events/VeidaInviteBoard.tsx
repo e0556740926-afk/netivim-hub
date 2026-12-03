@@ -8,7 +8,7 @@ import '@fontsource/assistant/800.css'
 import './veida-board.css'
 import { uiMutation, uiRequest } from '@/lib/ui-request'
 import { hebrewDate, isoDate, shortDate, weekday } from '@/lib/veida'
-import { INVITE_OWNERS, INVITE_STATUSES, STATUS_LABEL, cleanMobile, type Invitee, type InviteStatus } from '@/lib/veida-invites'
+import { BOARD_CODE_REQUIRED, INVITE_OWNERS, INVITE_STATUSES, STATUS_LABEL, cleanMobile, type Invitee, type InviteStatus } from '@/lib/veida-invites'
 
 type Outside = { attendeeId: number; name: string; phone: string; role: string; at: string; suggestions: { id: number; name: string; role: string; owner: string }[] }
 type Summary = { total: number; companions: number; registrants: number; onList: number; staff: number; unidentified: number; manualOnly: number }
@@ -61,10 +61,21 @@ export default function VeidaInviteBoard({ token }: { token: string }) {
   const say = useCallback((text: string, opts?: { err?: boolean; undo?: () => void }) => {
     clearTimeout(toastTimer.current); setToast({ text, ...opts }); toastTimer.current = setTimeout(() => setToast(null), opts?.undo ? 7000 : 3500)
   }, [])
+  const [needCode, setNeedCode] = useState(false), [code, setCode] = useState(''), [codeErr, setCodeErr] = useState(''), [unlocking, setUnlocking] = useState(false)
   const load = useCallback(async () => {
-    try { const d = await uiRequest<Board>(api, { cache: 'no-store' }); loaded.current = true; setData(d); setFatal('') }
-    catch (e) { if (!loaded.current) setFatal(e instanceof Error ? e.message : 'לא ניתן לטעון') }
+    try { const d = await uiRequest<Board>(api, { cache: 'no-store' }); loaded.current = true; setData(d); setFatal(''); setNeedCode(false) }
+    catch (e) {
+      const msg = e instanceof Error ? e.message : 'לא ניתן לטעון'
+      if (msg === BOARD_CODE_REQUIRED) { loaded.current = false; setData(null); setNeedCode(true); return }
+      if (!loaded.current) setFatal(msg)
+    }
   }, [api])
+  async function unlock(e: React.FormEvent) {
+    e.preventDefault(); if (unlocking) return
+    setUnlocking(true); setCodeErr('')
+    try { await uiMutation(`${api}/unlock`, 'POST', { code }); setCode(''); await load() }
+    catch (err) { setCodeErr(err instanceof Error ? err.message : 'הקוד שגוי') } finally { setUnlocking(false) }
+  }
   useEffect(() => {
     load()
     const onFocus = () => { if (document.visibilityState === 'visible') load() }
@@ -135,6 +146,14 @@ export default function VeidaInviteBoard({ token }: { token: string }) {
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })); a.download = 'ועידת-נתיבים-מוזמנים.csv'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000)
   }
 
+  if (needCode) return <div className="vb-root" dir="rtl"><div className="vb-frame" aria-hidden="true" /><div className="vb-fatal"><Mark /><h1>ניהול מוזמנים</h1>
+    <p>הלוח מכיל פרטים אישיים של מוזמנים. הזינו את קוד הגישה שקיבלתם.</p>
+    <form onSubmit={unlock} style={{ display: 'grid', gap: 10, maxWidth: 260, margin: '18px auto 0' }}>
+      <input aria-label="קוד גישה" inputMode="numeric" autoComplete="one-time-code" dir="ltr" value={code} onChange={e => { setCode(e.target.value); setCodeErr('') }}
+        style={{ textAlign: 'center', fontSize: 22, letterSpacing: '.3em', padding: '10px 12px', borderRadius: 10, border: '1px solid rgba(201,162,94,.6)', background: 'transparent', color: 'inherit' }} autoFocus />
+      <button type="submit" disabled={unlocking || code.replace(/\D/g, '').length < 4} style={{ padding: '10px 14px', borderRadius: 10, border: 0, background: '#C9A25E', color: '#0f2335', fontWeight: 700, cursor: 'pointer' }}>{unlocking ? 'בודק…' : 'כניסה'}</button>
+      {codeErr && <p role="alert" style={{ color: '#ffb4a8', margin: 0 }}>{codeErr}</p>}
+    </form></div></div>
   if (fatal) return <div className="vb-root" dir="rtl"><div className="vb-frame" aria-hidden="true" /><div className="vb-fatal"><Mark /><h1>הקישור אינו זמין</h1><p>{fatal}</p></div></div>
   const iso = isoDate(data?.event.date)
   const setFilter = (k: keyof Filters, v: string) => setF(s => ({ ...s, [k]: s[k] === v && k !== 'q' && k !== 'sort' ? '' : v }))
