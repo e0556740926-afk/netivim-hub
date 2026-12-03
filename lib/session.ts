@@ -29,11 +29,11 @@ export function toSessionUser(row: any): SessionUser {
   };
 }
 
-export async function signSession(user: SessionUser): Promise<string> {
+export async function signSession(user: SessionUser, expiresIn: string = "7d"): Promise<string> {
   return new SignJWT({ ...user })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
-    .setExpirationTime("7d")
+    .setExpirationTime(expiresIn)
     .sign(SECRET);
 }
 

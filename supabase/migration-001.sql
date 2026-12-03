@@ -1005,3 +1005,40 @@ CREATE UNIQUE INDEX IF NOT EXISTS veida_invitees_contact_uq ON veida_invitees(ev
 -- registrants ↔ invitees: confirmed/auto link by name, and links a person rejected (02.12.2026)
 ALTER TABLE veida_invitees ADD COLUMN IF NOT EXISTS attendee_id bigint;
 ALTER TABLE veida_invitees ADD COLUMN IF NOT EXISTS rejected_attendees bigint[] NOT NULL DEFAULT '{}';
+
+-- ── MCP connector (Claude) — OAuth 2.1 storage (Dec 2026) ─────────────
+-- Clients registered dynamically (RFC 7591) by Claude / other MCP hosts.
+CREATE TABLE IF NOT EXISTS oauth_clients (
+  client_id          text PRIMARY KEY,
+  client_secret_hash text,
+  client_name        text NOT NULL DEFAULT '',
+  redirect_uris      text[] NOT NULL DEFAULT '{}',
+  created_at         timestamptz NOT NULL DEFAULT now()
+);
+-- One-time authorization codes (PKCE S256), 5-minute lifetime. Only the hash is stored.
+CREATE TABLE IF NOT EXISTS oauth_codes (
+  code_hash      text PRIMARY KEY,
+  client_id      text NOT NULL,
+  user_id        bigint NOT NULL,
+  redirect_uri   text NOT NULL,
+  code_challenge text NOT NULL,
+  scope          text NOT NULL DEFAULT '',
+  expires_at     timestamptz NOT NULL,
+  used_at        timestamptz,
+  created_at     timestamptz NOT NULL DEFAULT now()
+);
+-- Access/refresh token pairs. Only hashes are stored; refresh tokens rotate.
+CREATE TABLE IF NOT EXISTS oauth_tokens (
+  id                 bigserial PRIMARY KEY,
+  access_hash        text UNIQUE NOT NULL,
+  refresh_hash       text UNIQUE,
+  client_id          text NOT NULL,
+  user_id            bigint NOT NULL,
+  scope              text NOT NULL DEFAULT '',
+  access_expires_at  timestamptz NOT NULL,
+  refresh_expires_at timestamptz,
+  created_at         timestamptz NOT NULL DEFAULT now(),
+  last_used_at       timestamptz,
+  revoked_at         timestamptz
+);
+CREATE INDEX IF NOT EXISTS oauth_tokens_user_idx ON oauth_tokens (user_id);

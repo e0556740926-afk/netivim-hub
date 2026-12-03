@@ -30,6 +30,15 @@ const PUBLIC_API = [
   "/api/messaging/unsubscribe",  // one-click unsubscribe for campaigns, private token
   "/api/messaging/callback",     // "חזרו אליי" link in campaign email, private token
   "/api/messaging/webhooks",     // 019 Push API — authenticated by SMS019_WEBHOOK_SECRET inside the route
+  // Claude MCP connector — OAuth 2.1. /api/mcp checks its own Bearer token;
+  // the OAuth endpoints below are public by spec (metadata, DCR, token, revoke).
+  // /api/oauth/approve (the consent decision) is NOT listed: it needs a session.
+  "/api/mcp",
+  "/api/oauth/metadata",
+  "/api/oauth/resource-metadata",
+  "/api/oauth/register",
+  "/api/oauth/token",
+  "/api/oauth/revoke",
 ];
 
 /**
@@ -171,6 +180,9 @@ export async function middleware(req: NextRequest) {
     // too and get locked out of the very endpoint that ends the preview.
     // The route itself re-checks the *real* session before doing anything.
     if (pathname === "/api/admin/view-as") return NextResponse.next();
+    // Consent for the Claude connector — any signed-in user (viewer included)
+    // may connect; what the connector can then do is gated per request as usual.
+    if (pathname === "/api/oauth/approve") return NextResponse.next();
 
     // Finding #1: viewer is read-only everywhere, enforced server-side —
     // not by hiding a button. Applies before the module gate below,
