@@ -1111,3 +1111,6 @@ INSERT INTO event_messages (attendee_id, event_id, kind, template, ok, sent_at)
   ORDER BY a.id, l.created_at ON CONFLICT DO NOTHING;
 ALTER TABLE veida_boards ADD COLUMN IF NOT EXISTS code_failures integer NOT NULL DEFAULT 0;
 ALTER TABLE veida_boards ADD COLUMN IF NOT EXISTS code_fail_at timestamptz;
+
+-- Scheduled WhatsApp: fixed public file of the site as the attachment
+ALTER TABLE whatsapp_scheduled ADD COLUMN IF NOT EXISTS media_url text;

@@ -34,6 +34,7 @@ export async function ensureScheduledTable(): Promise<void> {
   await sql`ALTER TABLE whatsapp_scheduled ADD COLUMN IF NOT EXISTS media_name text`;
   await sql`ALTER TABLE whatsapp_scheduled ADD COLUMN IF NOT EXISTS media_mime text`;
   await sql`ALTER TABLE whatsapp_scheduled ADD COLUMN IF NOT EXISTS batch_id uuid`;
+  await sql`ALTER TABLE whatsapp_scheduled ADD COLUMN IF NOT EXISTS media_url text`;
   ensured = true;
 }
 
@@ -42,9 +43,11 @@ export async function sendScheduledNow(row: any, opts: { manual?: boolean } = {}
   // With an attachment: the file goes out with the text as its caption — or,
   // when the text is too long for a caption, the file first and the text right after.
   let r: Awaited<ReturnType<typeof greenApi>>;
-  if (row.media_id) {
+  // media_url: a fixed public file of the site; media_id: an upload from the settings screen.
+  const fileUrl = row.media_url || (row.media_id ? mediaUrl(row.media_id) : "");
+  if (fileUrl) {
     const { caption, followUp } = splitCaption(row.body);
-    r = await greenApi("sendFileByUrl", { chatId: row.chat_id, urlFile: mediaUrl(row.media_id), fileName: row.media_name || "file", caption }, 30000);
+    r = await greenApi("sendFileByUrl", { chatId: row.chat_id, urlFile: fileUrl, fileName: row.media_name || "file", caption }, 30000);
     if (r.ok && r.data?.idMessage && followUp) {
       const t = await greenApi("sendMessage", { chatId: row.chat_id, message: followUp });
       if (!t.ok || !t.data?.idMessage) r = { ...t, ok: false, error: `הקובץ נשלח, הטקסט נכשל: ${t.error || "שגיאה"}` };
@@ -59,7 +62,7 @@ export async function sendScheduledNow(row: any, opts: { manual?: boolean } = {}
     if (next) await sql`UPDATE whatsapp_scheduled SET status = 'scheduled', send_at = ${next.toISOString()}, sent_count = sent_count + 1, last_sent_at = now(), last_error = NULL, updated_at = now() WHERE id = ${row.id}`;
     else await sql`UPDATE whatsapp_scheduled SET status = 'sent', sent_count = sent_count + 1, last_sent_at = now(), last_error = NULL, updated_at = now() WHERE id = ${row.id}`;
     await sql`INSERT INTO whatsapp_messages (phone, case_id, direction, body, wa_message_id, sender_name, status, kind)
-      VALUES (${String(row.chat_id).replace(/@.*$/, "")}, ${null}, 'out', ${(row.media_id ? `[📎 ${row.media_name || "קובץ"}] ` : "") + String(row.body || "").slice(0, 2000)}, ${id}, ${"מתוזמן · " + (row.target_name || "")}, 'sent', 'scheduled')`.catch(() => {});
+      VALUES (${String(row.chat_id).replace(/@.*$/, "")}, ${null}, 'out', ${(row.media_id || row.media_url ? `[📎 ${row.media_name || "קובץ"}] ` : "") + String(row.body || "").slice(0, 2000)}, ${id}, ${"מתוזמן · " + (row.target_name || "")}, 'sent', 'scheduled')`.catch(() => {});
     return { ok: true };
   }
   const error = String(r.error || "השליחה נכשלה").slice(0, 300);

@@ -13,7 +13,7 @@ const C = { navy: "#193d33", green: "#28634e", slate: "#63756b", border: "#d0dbd
 type Group = { id: string; name: string }
 type Item = {
   id: number; chat_id: string; target_type: string; target_name: string; body: string; send_at: string; repeat: Repeat; status: string;
-  sent_count: number; last_sent_at: string | null; last_error: string | null; created_by_name: string; media_id: string | null; media_name: string | null; media_mime: string | null
+  sent_count: number; last_sent_at: string | null; last_error: string | null; created_by_name: string; media_id: string | null; media_url?: string | null; media_name: string | null; media_mime: string | null
 }
 type Media = { id?: string; name: string; mime: string; size: number; progress: number; error?: string; preview: string }
 type Draft = { key: number; date: string; time: string; repeat: Repeat; body: string; media: Media | null; picked: string[]; phones: string }
@@ -308,8 +308,8 @@ function Row({ it, onCancel, onSend }: { it: Item; onCancel?: () => void; onSend
           <span style={{ color: C.slate }}> · {it.status === "scheduled" || it.status === "sending" ? fmt(it.send_at) : it.last_sent_at ? fmt(it.last_sent_at) : fmt(it.send_at)}</span>
           {it.repeat !== "none" && <span style={{ color: C.green }}> · 🔁 {REPEAT_LABEL[it.repeat]}{it.sent_count ? ` (נשלח ${it.sent_count})` : ""}</span>}
         </div>
-        {it.media_id && (
-          <a href={`/api/wa-media/${it.media_id}`} target="_blank" rel="noreferrer" style={{ fontSize: 12, color: C.green, display: "inline-block", marginTop: 2 }}>
+        {(it.media_id || it.media_url) && (
+          <a href={it.media_url || `/api/wa-media/${it.media_id}`} target="_blank" rel="noreferrer" style={{ fontSize: 12, color: C.green, display: "inline-block", marginTop: 2 }}>
             {it.media_mime?.startsWith("video/") ? "🎬" : it.media_mime?.startsWith("image/") ? "🖼️" : "📄"} {it.media_name}
           </a>
         )}

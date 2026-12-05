@@ -16,8 +16,11 @@ import { neon } from "@neondatabase/serverless";
 const sql = neon(process.env.DATABASE_URL!);
 const GREENAPI_ID = process.env.GREENAPI_ID_INSTANCE;
 const GREENAPI_TOKEN = process.env.GREENAPI_API_TOKEN;
-const BATCH = 10;
-const GAP_MS = 800;
+// Up to 30 rows a run, 3 at a time: a broadcast to a few dozen people (e.g. all
+// conference registrants) goes out in one or two runs instead of trickling for hours.
+const BATCH = 30;
+const PARALLEL = 3;
+const GAP_MS = 400;
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
 function nextRun(sendAt: Date, repeat: string, now: Date): Date | null {
@@ -56,10 +59,12 @@ const MAX_CAPTION_LENGTH = 1024;
  */
 async function send(row: any): Promise<{ ok: boolean; id?: string; error?: string }> {
   if (!GREENAPI_ID || !GREENAPI_TOKEN) return { ok: false, error: "no_config" };
-  if (!row.media_id) return call("sendMessage", { chatId: row.chat_id, message: row.body }, 8000);
+  // media_url: a fixed public file of the site (e.g. /veida/*.jpg); media_id: an upload from the settings screen.
+  const fileUrl = row.media_url || (row.media_id ? `${APP_URL}/api/wa-media/${row.media_id}` : "");
+  if (!fileUrl) return call("sendMessage", { chatId: row.chat_id, message: row.body }, 8000);
   const text = String(row.body || "");
   const long = text.length > MAX_CAPTION_LENGTH;
-  const file = await call("sendFileByUrl", { chatId: row.chat_id, urlFile: `${APP_URL}/api/wa-media/${row.media_id}`, fileName: row.media_name || "file", caption: long ? "" : text }, 25000);
+  const file = await call("sendFileByUrl", { chatId: row.chat_id, urlFile: fileUrl, fileName: row.media_name || "file", caption: long ? "" : text }, 25000);
   if (!file.ok || !long) return file;
   const msg = await call("sendMessage", { chatId: row.chat_id, message: text }, 8000);
   return msg.ok ? file : { ok: false, error: `הקובץ נשלח, הטקסט נכשל: ${msg.error || "שגיאה"}`.slice(0, 300) };
@@ -82,14 +87,7 @@ export default async () => {
 
   const started = Date.now();
   const list = rows as any[];
-  for (let i = 0; i < list.length; i++) {
-    const row = list[i];
-    // Scheduled functions get ~30s. Hand anything left back to the queue for the next run.
-    if (Date.now() - started > 20000) {
-      const rest = list.slice(i).map(x => Number(x.id));
-      await sql`UPDATE whatsapp_scheduled SET status = 'scheduled', updated_at = now() WHERE id = ANY(${rest}) AND status = 'sending'`;
-      break;
-    }
+  const handle = async (row: any) => {
     const r = await send(row);
     if (r.ok) {
       out.sent++;
@@ -97,11 +95,20 @@ export default async () => {
       if (next) await sql`UPDATE whatsapp_scheduled SET status = 'scheduled', send_at = ${next.toISOString()}, sent_count = sent_count + 1, last_sent_at = now(), last_error = NULL, updated_at = now() WHERE id = ${row.id}`;
       else await sql`UPDATE whatsapp_scheduled SET status = 'sent', sent_count = sent_count + 1, last_sent_at = now(), last_error = NULL, updated_at = now() WHERE id = ${row.id}`;
       await sql`INSERT INTO whatsapp_messages (phone, case_id, direction, body, wa_message_id, sender_name, status, kind)
-        VALUES (${String(row.chat_id).replace(/@.*$/, "")}, ${null}, 'out', ${(row.media_id ? `[📎 ${row.media_name || "קובץ"}] ` : "") + String(row.body || "").slice(0, 2000)}, ${r.id}, ${"מתוזמן · " + (row.target_name || "")}, 'sent', 'scheduled')`.catch(() => {});
+        VALUES (${String(row.chat_id).replace(/@.*$/, "")}, ${null}, 'out', ${(row.media_id || row.media_url ? `[📎 ${row.media_name || "קובץ"}] ` : "") + String(row.body || "").slice(0, 2000)}, ${r.id}, ${"מתוזמן · " + (row.target_name || "")}, 'sent', 'scheduled')`.catch(() => {});
     } else {
       out.failed++;
       await sql`UPDATE whatsapp_scheduled SET status = 'failed', last_error = ${r.error || "השליחה נכשלה"}, updated_at = now() WHERE id = ${row.id}`;
     }
+  };
+  for (let i = 0; i < list.length; i += PARALLEL) {
+    // Scheduled functions get ~30s. Hand anything left back to the queue for the next run.
+    if (Date.now() - started > 20000) {
+      const rest = list.slice(i).map(x => Number(x.id));
+      await sql`UPDATE whatsapp_scheduled SET status = 'scheduled', updated_at = now() WHERE id = ANY(${rest}) AND status = 'sending'`;
+      break;
+    }
+    await Promise.all(list.slice(i, i + PARALLEL).map(handle));
     await sleep(GAP_MS);
   }
   if (out.claimed || out.stuck) console.log("[wa-scheduled]", JSON.stringify(out));
