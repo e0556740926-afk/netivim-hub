@@ -136,7 +136,7 @@ export default async () => {
   }
 
   const text = caption(String(row.first_name || "").trim().replace(/^\?$/, ""), ev?.date);
-  const file = await call("sendFileByUrl", { chatId, urlFile: `${APP_URL}/academy/exposure-day.jpg`, fileName: "exposure-day.jpg", caption: text }, 25000);
+  const file = await call("sendFileByUrl", { chatId, urlFile: `${APP_URL}/academy/exposure-day-v2.jpg`, fileName: "exposure-day.jpg", caption: text }, 25000);
   if (!file.ok) {
     await sql`UPDATE event_outreach SET status = 'failed', last_error = ${file.error || "השליחה נכשלה"}, updated_at = now() WHERE id = ${row.id}`;
     console.error("[wa-outreach] image failed", row.id, file.error);
