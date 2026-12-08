@@ -11,6 +11,7 @@ import { renderAsText } from "@/lib/whatsapp-bot/render";
 import { extractInput } from "@/lib/whatsapp-bot/extract";
 import { EVENT_BOT_SENDER, findEventGuest, handleEventMessage } from "@/lib/whatsapp-bot/event-bot";
 import { stopPhone } from "@/lib/privacy";
+import { handleOutreachReply } from "@/lib/whatsapp-bot/outreach";
 
 /** "הסר" / "stop" — an opt-out, from anyone who isn't staff, handled before anything else. */
 const STOP_RE = /^\s*(הסר|הסירו|הסרה|להסיר|הסר אותי|stop|unsubscribe)\s*[.!]?\s*$/i;
@@ -87,6 +88,20 @@ export async function POST(req: NextRequest) {
     }
 
     const user = await findUserByPhone(phoneKey);
+
+    // A personal event invitation is open for this phone (event_outreach):
+    // its yes / no / questions are handled first — staff only for yes/no, so
+    // testing it doesn't hijack their regular bot. "הסר" still goes below.
+    if (input && (input.text || input.buttonId) && !(input.text && STOP_RE.test(input.text))) {
+      const handled = await handleOutreachReply({
+        phoneKey, text: input.text || "", buttonId: input.buttonId, isStaff: !!user,
+        senderName: body?.senderData?.senderName || null,
+        supportPhone: async () => supportPhone(await getBotSettings()),
+        log: (dir, text, sender, kind = "text", meta = null) => logMessage(phoneKey, dir, text, dir === "in" ? waMessageId || null : null, sender, "bot", kind, meta),
+      }).catch(e => { console.error("[wa-webhook] outreach", e instanceof Error ? e.message : e); return false; });
+      if (handled) return ok();
+    }
+
     if (user) {
       if (!input || (!input.text && !input.buttonId)) {
         // An unknown message type from staff (sticker, voice, a new button shape) —
@@ -142,6 +157,8 @@ export async function POST(req: NextRequest) {
     // event confirmations and reminders) — works even when the bot is off.
     if (input?.text && STOP_RE.test(input.text)) {
       await stopPhone(phoneKey, "וואטסאפ: הנמען השיב הסר").catch(e => console.error("[wa-webhook] stop", e));
+      await sql`UPDATE event_outreach SET status = 'declined', replied_at = now(), updated_at = now()
+        WHERE phone_tail = ${phoneKey.slice(-9)} AND status IN ('pending', 'queued', 'sent')`.catch(() => {});
       const guest = await findEventGuest(phoneKey).catch(() => null);
       if (guest) await logMessage(phoneKey, "in", input.text, waMessageId || null, guest.name || "משתתף", "bot", "text", { eventId: guest.eventId, stop: true });
       const r = await sendWhatsApp(phoneKey, STOP_REPLY);

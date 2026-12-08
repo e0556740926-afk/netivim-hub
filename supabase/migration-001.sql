@@ -1114,3 +1114,28 @@ ALTER TABLE veida_boards ADD COLUMN IF NOT EXISTS code_fail_at timestamptz;
 
 -- Scheduled WhatsApp: fixed public file of the site as the attachment
 ALTER TABLE whatsapp_scheduled ADD COLUMN IF NOT EXISTS media_url text;
+
+-- Personal WhatsApp invitations to an event (wa-outreach function + webhook replies)
+CREATE TABLE IF NOT EXISTS event_outreach (
+  id bigserial PRIMARY KEY,
+  event_id bigint NOT NULL,
+  name text NOT NULL DEFAULT '',
+  first_name text NOT NULL DEFAULT '',
+  phone text NOT NULL,
+  phone_tail text NOT NULL,
+  source text NOT NULL DEFAULT '',
+  status text NOT NULL DEFAULT 'pending', -- pending / queued / sending / sent / registered / declined / failed
+  is_test boolean NOT NULL DEFAULT false,
+  scheduled_id bigint,
+  sent_at timestamptz,
+  replied_at timestamptz,
+  nudged_at timestamptz,
+  forwarded_at timestamptz,
+  attendee_id bigint,
+  last_error text,
+  created_by bigint,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (event_id, phone_tail)
+);
+CREATE INDEX IF NOT EXISTS event_outreach_tail_idx ON event_outreach(phone_tail, status);

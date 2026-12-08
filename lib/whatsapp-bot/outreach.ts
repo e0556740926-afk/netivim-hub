@@ -1,0 +1,110 @@
+// Replies to a personal event invitation sent from event_outreach (see
+// netlify/functions/wa-outreach.mts). "Register me" registers the person to
+// the event exactly like a manual add; "no thanks" closes the invitation.
+// Best-effort: a failure here never breaks the webhook.
+import sql from "@/lib/db";
+import { sendWhatsApp } from "@/lib/whatsapp";
+import { sendRegistrationConfirmation, notifyManagersOfRegistration } from "@/lib/event-notify";
+import { regNo } from "@/lib/veida";
+import { parseOutreachReply, greetingName } from "./outreach-parse";
+
+export const OUTREACH_SENDER = "הזמנה לאירוע";
+
+type Log = (dir: "in" | "out", body: string, sender: string, kind?: string, meta?: any) => Promise<void>;
+
+let ready: boolean | null = null;
+async function tableReady(): Promise<boolean> {
+  if (ready) return true;
+  try {
+    const [r] = await sql`SELECT to_regclass('event_outreach') IS NOT NULL AS ok`;
+    ready = !!r?.ok;
+    return ready;
+  } catch { return false; }
+}
+
+const NUDGE = "רק כדי לוודא 🙂 לרישום לכנס השב *1*, ואם זה לא רלוונטי השב *2*.";
+const FORWARDED = "תודה, העברתי את ההודעה לצוות שלנו ויחזרו אליך בהקדם 🙏";
+const DECLINED = "תודה, לא נטריד 🙏";
+
+/**
+ * Handles the message when this phone has an open invitation. Returns true
+ * when the message was handled here (the webhook stops), false to let the
+ * regular flow continue (staff bot, event bot, leads).
+ */
+export async function handleOutreachReply(p: {
+  phoneKey: string; text: string; buttonId: string | null; isStaff: boolean;
+  senderName: string | null; supportPhone: () => Promise<string | null>; log: Log;
+}): Promise<boolean> {
+  if (!(await tableReady())) return false;
+  const tail = p.phoneKey.slice(-9);
+  const [row] = await sql`SELECT o.*, e.name AS event_name, e.date AS event_date, e.time AS event_time, e.location AS event_location, e.page_design
+    FROM event_outreach o JOIN events e ON e.id = o.event_id
+    WHERE o.phone_tail = ${tail} AND o.status IN ('sent', 'registered', 'declined') AND o.sent_at IS NOT NULL
+    ORDER BY o.sent_at DESC LIMIT 1`;
+  if (!row) return false;
+
+  const answer = parseOutreachReply(p.text, p.buttonId);
+  // After they answered, only a repeated yes/no is ours; anything else goes to the event bot / staff bot.
+  if (row.status !== "sent" && answer === "other") return false;
+  // Staff testing: free text still goes to their regular bot.
+  if (p.isStaff && answer === "other") return false;
+
+  const who = row.name || p.senderName || "";
+  await p.log("in", p.text || `[${p.buttonId}]`, who || "נמען", p.buttonId ? "button" : "text", { outreachId: Number(row.id), eventId: Number(row.event_id) });
+  const reply = async (text: string) => {
+    const r = await sendWhatsApp(p.phoneKey, text);
+    await p.log("out", text, OUTREACH_SENDER, "text", { outreachId: Number(row.id) });
+    return r;
+  };
+  const first = greetingName(row.first_name);
+
+  if (answer === "yes") {
+    if (row.status === "registered") { await reply(`אתה כבר רשום ✓${row.attendee_id ? ` (מספר הרשמה ${regNo(row.attendee_id)})` : ""}\nנתראה בכנס!`); return true; }
+    if (row.is_test) {
+      await sql`UPDATE event_outreach SET status = 'registered', replied_at = now(), updated_at = now() WHERE id = ${row.id}`;
+      await reply(`✅ (בדיקה) כאן ${first || "הנמען"} נרשם לאירוע ומקבל אישור הרשמה עם מספר. לא נרשמת באמת ולא נשלחה התראה.`);
+      return true;
+    }
+    const name = (row.name && greetingName(row.first_name)) ? row.name : (p.senderName || row.name || "נרשם מוואטסאפ");
+    try {
+      const [res] = await sql`SELECT * FROM register_event_attendee(${row.event_id}, ${name}, ${row.phone}, '', 'whatsapp', null::uuid, null::jsonb, null::jsonb, 0, false)`;
+      const attendeeId = Number(res.attendee_id);
+      await sql`UPDATE event_outreach SET status = 'registered', attendee_id = ${attendeeId}, replied_at = now(), updated_at = now() WHERE id = ${row.id}`;
+      const ev = { id: row.event_id, name: row.event_name, date: row.event_date, time: row.event_time, location: row.event_location, page_design: row.page_design };
+      if (res.already_registered) {
+        await reply(`אתה כבר רשום ✓ (מספר הרשמה ${regNo(attendeeId)})\nנתראה בכנס!`);
+      } else {
+        const ok = await sendRegistrationConfirmation({ event: ev, attendeeId, name, phone: row.phone, guest: null, waitlisted: !!res.is_waitlisted, template: "outreach-confirmation" });
+        await p.log("out", ok ? "[אישור הרשמה נשלח]" : "[אישור הרשמה נכשל]", OUTREACH_SENDER, "text", { outreachId: Number(row.id), attendeeId });
+        await notifyManagersOfRegistration({ event: ev, attendeeId, answers: { name: `${name} (מהזמנה בוואטסאפ)` }, guest: null });
+      }
+    } catch (e) {
+      console.error("[outreach] register failed", e instanceof Error ? e.message : e);
+      await sql`UPDATE event_outreach SET last_error = ${"הרשמה נכשלה: " + String(e instanceof Error ? e.message : e).slice(0, 200)}, replied_at = now(), updated_at = now() WHERE id = ${row.id}`.catch(() => {});
+      await reply("קיבלתי ✓ נרשום אותך ונשלח אישור בהקדם.");
+      const to = await p.supportPhone();
+      if (to) await sendWhatsApp(to, `⚠️ הרשמה מהזמנת וואטסאפ נכשלה: ${who} (${row.phone}) ל${row.event_name}. צריך לרשום ידנית.`);
+    }
+    return true;
+  }
+
+  if (answer === "no") {
+    if (row.status !== "declined") await sql`UPDATE event_outreach SET status = 'declined', replied_at = now(), updated_at = now() WHERE id = ${row.id}`;
+    await reply(DECLINED);
+    return true;
+  }
+
+  // Something else while the invitation is open: one reminder, then hand questions to a person.
+  if (!row.nudged_at) {
+    await sql`UPDATE event_outreach SET nudged_at = now(), updated_at = now() WHERE id = ${row.id}`;
+    await reply(NUDGE);
+    return true;
+  }
+  if (!row.forwarded_at || new Date(row.forwarded_at).getTime() < Date.now() - 6 * 3600e3) {
+    await sql`UPDATE event_outreach SET forwarded_at = now(), updated_at = now() WHERE id = ${row.id}`;
+    const to = await p.supportPhone();
+    if (to) await sendWhatsApp(to, `💬 *הודעה ממוזמן ל${row.event_name}*\n👤 ${who} · ${row.phone}\n\n${String(p.text || "").slice(0, 800)}`);
+    await reply(FORWARDED);
+  }
+  return true;
+}
