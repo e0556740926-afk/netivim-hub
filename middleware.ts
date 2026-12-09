@@ -20,6 +20,7 @@ const PUBLIC_API = [
   "/api/arrival-channels",  // needed by public lead-capture forms (/j, /s) — read-only, no PII
   "/api/privacy/public",    // organisation details for the privacy notice on public forms — no PII
   "/api/whatsapp/webhook",  // called by Green API's servers, not a browser session — no cookie to check
+  "/api/whatsapp/cloud",    // called by Meta (WhatsApp Cloud API) — signed with the app secret, checked in the route
   "/api/wa-media",          // GET only: attachments of scheduled WhatsApp messages, fetched by Green API; random-UUID URL is the key
   "/api/integrations/salesforce/status", // called by Make.com — authenticated by SF_SYNC_SECRET inside the route
   // Newsletter/messaging endpoints reached from emails and public pages —

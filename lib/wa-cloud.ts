@@ -1,0 +1,125 @@
+// WhatsApp Cloud API (official, Meta) — the replacement for Green API.
+// Off unless WHATSAPP_PROVIDER=cloud and the WA_CLOUD_* variables are set,
+// so deploying this changes nothing until the switch is flipped.
+//
+// Env: WHATSAPP_PROVIDER=cloud, WA_CLOUD_TOKEN (system-user token),
+// WA_CLOUD_PHONE_NUMBER_ID, WA_CLOUD_WABA_ID, WA_CLOUD_APP_SECRET (webhook
+// signature), WA_CLOUD_VERIFY_TOKEN (webhook handshake),
+// WA_CLOUD_API_VERSION (default v25.0), WA_CLOUD_FALLBACK_TEMPLATE
+// (utility template with one body variable, used outside the 24h window).
+import { createHmac, timingSafeEqual } from "crypto";
+
+export const cloudEnabled = () =>
+  process.env.WHATSAPP_PROVIDER === "cloud" && !!process.env.WA_CLOUD_TOKEN && !!process.env.WA_CLOUD_PHONE_NUMBER_ID;
+
+const GRAPH = () => `https://graph.facebook.com/${process.env.WA_CLOUD_API_VERSION || "v25.0"}`;
+
+/** Cloud API wants digits only, with the country code: 0501234567 → 972501234567. */
+export function cloudTo(phone: string | null | undefined): string | null {
+  let p = String(phone || "").replace(/@.*$/, "").replace(/\D/g, "");
+  if (!p) return null;
+  if (p.startsWith("00")) p = p.slice(2);
+  if (p.startsWith("0")) p = "972" + p.slice(1);
+  else if (p.length === 9) p = "972" + p;
+  return p.length >= 11 && p.length <= 15 ? p : null;
+}
+
+// ── outgoing payloads (pure) ─────────────────────────────────────────
+/** Reply-button titles are limited to 20 characters on the Cloud API. */
+export const CLOUD_BUTTON_MAX = 20;
+export function clip(s: string, n: number) { const a = [...String(s || "")]; return a.length <= n ? a.join("") : a.slice(0, n - 1).join("") + "…"; }
+
+export function textPayload(to: string, body: string) {
+  return { messaging_product: "whatsapp", recipient_type: "individual", to, type: "text", text: { body: String(body).slice(0, 4096), preview_url: false } };
+}
+export function buttonsPayloadCloud(to: string, body: string, buttons: { id: string; label: string }[], footer?: string) {
+  return {
+    messaging_product: "whatsapp", recipient_type: "individual", to, type: "interactive",
+    interactive: {
+      type: "button",
+      body: { text: String(body).slice(0, 1024) },
+      ...(footer ? { footer: { text: clip(footer, 60) } } : {}),
+      action: { buttons: buttons.slice(0, 3).map(b => ({ type: "reply", reply: { id: String(b.id).slice(0, 256), title: clip(b.label, CLOUD_BUTTON_MAX) } })) },
+    },
+  };
+}
+export function imagePayload(to: string, link: string, caption?: string) {
+  return { messaging_product: "whatsapp", recipient_type: "individual", to, type: "image", image: { link, ...(caption ? { caption: String(caption).slice(0, 1024) } : {}) } };
+}
+/** Template variables may not contain newlines, tabs or 4+ spaces in a row. */
+export function templateParam(s: string) {
+  return String(s || "").replace(/[\r\n\t]+/g, " · ").replace(/ {4,}/g, "   ").trim().slice(0, 1000) || "—";
+}
+export function templatePayload(to: string, name: string, lang: string, bodyParams: string[] = [], extra: any[] = []) {
+  const components: any[] = [...extra];
+  if (bodyParams.length) components.push({ type: "body", parameters: bodyParams.map(t => ({ type: "text", text: templateParam(t) })) });
+  return { messaging_product: "whatsapp", recipient_type: "individual", to, type: "template", template: { name, language: { code: lang }, ...(components.length ? { components } : {}) } };
+}
+
+// ── HTTP ─────────────────────────────────────────────────────────────
+export type CloudResult = { ok: boolean; status: number; id?: string; data: any; error?: string };
+export async function cloudCall(path: string, body?: any, timeoutMs = 10000): Promise<CloudResult> {
+  const token = process.env.WA_CLOUD_TOKEN;
+  if (!token) return { ok: false, status: 0, data: null, error: "no_config" };
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${GRAPH()}/${path}`, {
+      method: body === undefined ? "GET" : "POST",
+      headers: { Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: ctrl.signal,
+    });
+    const data: any = await res.json().catch(() => null);
+    const id = data?.messages?.[0]?.id;
+    return res.ok ? { ok: true, status: res.status, id, data } : { ok: false, status: res.status, data, error: String(data?.error?.message || res.status).slice(0, 300) };
+  } catch (e: any) {
+    return { ok: false, status: 0, data: null, error: e?.name === "AbortError" ? "timeout" : String(e).slice(0, 300) };
+  } finally { clearTimeout(t); }
+}
+export const cloudSend = (payload: any, timeoutMs?: number) => cloudCall(`${process.env.WA_CLOUD_PHONE_NUMBER_ID}/messages`, payload, timeoutMs);
+
+/** Number health, in Green API's words so the settings screen keeps working. */
+export async function cloudState(): Promise<{ ok: boolean; state: string; quality?: string; name?: string }> {
+  const r = await cloudCall(`${process.env.WA_CLOUD_PHONE_NUMBER_ID}?fields=status,quality_rating,verified_name,code_verification_status`, undefined, 6000);
+  if (!r.ok) return { ok: false, state: "unknown" };
+  const s = String(r.data?.status || "").toUpperCase();
+  return { ok: true, state: s === "CONNECTED" || s === "" ? "authorized" : s.toLowerCase(), quality: r.data?.quality_rating, name: r.data?.verified_name };
+}
+
+// ── incoming webhook ─────────────────────────────────────────────────
+/** X-Hub-Signature-256 = "sha256=" + HMAC-SHA256(raw body, app secret). */
+export function verifySignature(raw: string, header: string | null, secret: string | undefined): boolean {
+  if (!secret || !header?.startsWith("sha256=")) return false;
+  const expected = createHmac("sha256", secret).update(raw, "utf8").digest("hex");
+  const a = Buffer.from(header.slice(7)), b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+export type CloudIncoming = {
+  from: string; id: string; name: string | null; phoneNumberId: string | null;
+  input: { text: string; buttonId: string | null; stanzaId: string | null; kind: "text" | "button" } | null;
+  type: string; raw: any;
+};
+/** Flattens a webhook body into the messages it carries (statuses are skipped). */
+export function parseCloudWebhook(body: any): CloudIncoming[] {
+  const out: CloudIncoming[] = [];
+  for (const entry of body?.entry || []) for (const ch of entry?.changes || []) {
+    const v = ch?.value; if (!v?.messages) continue;
+    const names = new Map<string, string>((v.contacts || []).map((c: any) => [String(c.wa_id), c?.profile?.name || ""]));
+    for (const m of v.messages) {
+      const ctx = m?.context?.id || null;
+      let input: CloudIncoming["input"] = null;
+      if (m.type === "text" && m.text?.body) input = { text: String(m.text.body), buttonId: null, stanzaId: ctx, kind: "text" };
+      else if (m.type === "interactive") {
+        const r = m.interactive?.button_reply || m.interactive?.list_reply;
+        if (r) input = { text: String(r.title || ""), buttonId: r.id != null ? String(r.id) : null, stanzaId: ctx, kind: "button" };
+      } else if (m.type === "button" && m.button) {
+        // Quick-reply button on a template: the payload is what we set when sending.
+        input = { text: String(m.button.text || ""), buttonId: m.button.payload ? String(m.button.payload) : null, stanzaId: ctx, kind: "button" };
+      }
+      out.push({ from: String(m.from), id: String(m.id), name: names.get(String(m.from)) || null, phoneNumberId: v?.metadata?.phone_number_id || null, input, type: String(m.type), raw: m });
+    }
+  }
+  return out;
+}

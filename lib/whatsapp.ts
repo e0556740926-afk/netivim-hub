@@ -1,3 +1,6 @@
+import { cloudEnabled } from "@/lib/wa-cloud";
+import { cloudAsGreen, cloudText } from "@/lib/wa-cloud-shim";
+
 const ID_INSTANCE = process.env.GREENAPI_ID_INSTANCE;
 const API_TOKEN = process.env.GREENAPI_API_TOKEN;
 const APP_URL = process.env.NEXTAUTH_URL || "https://ornate-caramel-83bd4f.netlify.app";
@@ -27,6 +30,11 @@ export function normalizePhoneKey(phone?: string | null): string | null {
 }
 
 export async function sendWhatsApp(phone: string | null | undefined, message: string) {
+  if (cloudEnabled()) {
+    const r = await cloudText(phone, message);
+    if (!r.ok) console.error("[wa-cloud] send failed:", r.error);
+    return r.ok ? { ok: true, id: r.id } : { ok: false, reason: r.error || "cloud_error" };
+  }
   if (!ID_INSTANCE || !API_TOKEN) {
     console.log("[wa] GreenAPI not configured — skipping");
     return { ok: false, reason: "no_config" };
@@ -64,6 +72,7 @@ export function greenApiUrl(method: string): string | null {
 
 /** POST/GET to a Green API method with a timeout. Never throws. */
 export async function greenApi(method: string, body?: any, timeoutMs = 8000): Promise<{ ok: boolean; status: number; data: any; error?: string }> {
+  if (cloudEnabled()) return cloudAsGreen(method, body);
   const url = greenApiUrl(method);
   if (!url) return { ok: false, status: 0, data: null, error: "no_config" };
   const ctrl = new AbortController();
