@@ -1,7 +1,7 @@
 import sql from "@/lib/db";
 import { sendEmail, newLeadEmail } from "@/lib/email";
 import { sendPush } from "@/lib/push";
-import { sendWhatsApp, newLeadMsg } from "@/lib/whatsapp";
+import { sendWhatsApp, newLeadMsg, newLeadTpl } from "@/lib/whatsapp";
 import { hasColumn } from "@/lib/schema";
 import { logAudit } from "@/lib/audit";
 import { sendToLeadScenario, LEAD_WEBHOOK_URL, type LeadScenarioResult } from "@/lib/silfrus";
@@ -107,7 +107,7 @@ export async function createLead(d: any, me: Actor): Promise<{ lead?: any; dupli
         await sendEmail({ to: target.email, subject, html });
         await sendPush(target.email, { title: "⭐ ליד חדש", body: `${d.name} · ${d.phone}`, url: "/coord/leads" });
       }
-      if (target?.phone) await sendWhatsApp(target.phone, newLeadMsg(p));
+      if (target?.phone) await sendWhatsApp(target.phone, newLeadMsg(p), newLeadTpl(p));
     } catch (e) { console.error("[notify lead]", e); }
   }
 

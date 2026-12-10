@@ -2,6 +2,7 @@ import type { Config } from "@netlify/functions";
 import { neon } from "@neondatabase/serverless";
 import { waConfigured, waState, waProviderName } from "../../lib/wa-transport";
 import { cloudEnabled, ensureWabaSubscribed } from "../../lib/wa-cloud";
+import { syncTemplates } from "../../lib/wa-templates";
 
 /**
  * Hourly WhatsApp connection check for the bot. Asks Green API for the
@@ -26,6 +27,8 @@ export default async () => {
   if (cloudEnabled()) {
     const sub = await ensureWabaSubscribed();
     console.log("[wa-health] waba subscription", JSON.stringify(sub));
+    const t = await syncTemplates();
+    if (t.created.length || t.failed.length) await sql`INSERT INTO wa_diag (kind, note) VALUES ('templates', ${JSON.stringify(t).slice(0, 2000)})`.catch(() => {});
   }
 
   let prev: string | null = null;

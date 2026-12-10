@@ -1,6 +1,7 @@
 import type { Config } from "@netlify/functions";
 import { neon } from "@neondatabase/serverless";
-import { waCall, waConfigured } from "../../lib/wa-transport";
+import { waConfigured, waNotify } from "../../lib/wa-transport";
+import { tpl, type TplSend } from "../../lib/wa-templates";
 
 /**
  * Runs once a day (06:00 UTC — before daily-reminders.mts at 07:00,
@@ -76,12 +77,13 @@ function toChatId(phone?: string | null): string | null {
   else return null;
   return p.length >= 11 && p.length <= 15 ? p + "@c.us" : null;
 }
-async function sendWhatsApp(phone: string | null | undefined, message: string) {
+async function sendWhatsApp(phone: string | null | undefined, message: string, template?: TplSend) {
   if (!waConfigured()) return;
   const chatId = toChatId(phone);
   if (!chatId) return;
   // Green API or the official Cloud API (WHATSAPP_PROVIDER=cloud) — see lib/wa-transport.ts.
-  const r = await waCall(sql as any, "sendMessage", { chatId, message });
+  // Official number outside the 24h window → the matching approved template.
+  const r = await waNotify(sql as any, chatId.replace(/@.*/, ""), message, template);
   if (!r.ok) console.error("[recurring] whatsapp failed:", r.error);
 }
 
@@ -157,7 +159,7 @@ export default async () => {
                 </td></tr>
               </table></body></html>`;
             if (c.email) await sendEmail(c.email, `🔁 משימה חוזרת: ${master.title}`, html);
-            if (c.phone) await sendWhatsApp(c.phone, `🔁 *משימה חוזרת (${RECURRENCE_LABEL[master.recurrence] || master.recurrence})*\n\n${master.title}\n\n👈 ${APP_URL}/coord/tasks`);
+            if (c.phone) await sendWhatsApp(c.phone, `🔁 *משימה חוזרת (${RECURRENCE_LABEL[master.recurrence] || master.recurrence})*\n\n${master.title}\n\n👈 ${APP_URL}/coord/tasks`, tpl("recurring_task", [RECURRENCE_LABEL[master.recurrence] || master.recurrence, master.title]));
           }
         }
       } catch (e: any) {

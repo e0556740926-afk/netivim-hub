@@ -1,6 +1,7 @@
 import type { Config } from "@netlify/functions";
 import { neon } from "@neondatabase/serverless";
-import { waCall, waConfigured } from "../../lib/wa-transport";
+import { waConfigured, waNotify } from "../../lib/wa-transport";
+import { tpl, type TplSend } from "../../lib/wa-templates";
 
 /**
  * Runs once a day (07:00 UTC / 09:00/10:00 Israel time depending on DST).
@@ -50,12 +51,13 @@ function toChatId(phone?: string | null): string | null {
   return p.length >= 11 && p.length <= 15 ? p + "@c.us" : null;
 }
 
-async function sendWhatsApp(phone: string | null | undefined, message: string) {
+async function sendWhatsApp(phone: string | null | undefined, message: string, template?: TplSend) {
   if (!waConfigured()) return;
   const chatId = toChatId(phone);
   if (!chatId) return;
   // Green API or the official Cloud API (WHATSAPP_PROVIDER=cloud) — see lib/wa-transport.ts.
-  const r = await waCall(sql as any, "sendMessage", { chatId, message });
+  // Official number outside the 24h window → the matching approved template.
+  const r = await waNotify(sql as any, chatId.replace(/@.*/, ""), message, template);
   if (!r.ok) console.error("[reminders] whatsapp failed:", r.error);
 }
 
@@ -111,7 +113,7 @@ export default async () => {
            <a href="${APP_URL}/coord/profile" style="display:inline-block;margin-top:16px;background:#0D2744;color:#fff;text-decoration:none;padding:10px 22px;border-radius:9px;font-size:13px;font-weight:700;">מלא דיווח עכשיו</a>`
         );
         if (c.email) await sendEmail(c.email, "תזכורת: דיווח שבועי טרם הוגש", html);
-        if (c.phone) await sendWhatsApp(c.phone, `📝 *תזכורת*\n\nשלום ${c.name}, טרם הגשת דיווח שבועי.\n👈 ${APP_URL}/coord/profile`);
+        if (c.phone) await sendWhatsApp(c.phone, `📝 *תזכורת*\n\nשלום ${c.name}, טרם הגשת דיווח שבועי.\n👈 ${APP_URL}/coord/profile`, tpl("weekly_report_reminder", [c.name]));
         digest.missingReports.push(c.name);
         results.missingReports++;
       }
@@ -158,7 +160,7 @@ export default async () => {
            <a href="${APP_URL}/coord/tasks" style="display:inline-block;margin-top:16px;background:#960010;color:#fff;text-decoration:none;padding:10px 22px;border-radius:9px;font-size:13px;font-weight:700;">צפה במשימות</a>`
         );
         if (c.email) await sendEmail(c.email, `⏰ ${list.length} משימות באיחור`, html);
-        if (c.phone && !botTaskReminders) await sendWhatsApp(c.phone, `⏰ *${list.length} משימות באיחור*\n\n${list.map(t=>"• "+t.title).join("\n")}\n\n👈 ${APP_URL}/coord/tasks`);
+        if (c.phone && !botTaskReminders) await sendWhatsApp(c.phone, `⏰ *${list.length} משימות באיחור*\n\n${list.map(t=>"• "+t.title).join("\n")}\n\n👈 ${APP_URL}/coord/tasks`, tpl("tasks_overdue", [list.length, list.map(t=>"• "+t.title).join(" · ")]));
         digest.overdueByPerson.push({ name, count: list.length });
         results.overdueTasks++;
       }
@@ -206,7 +208,7 @@ export default async () => {
            <a href="${APP_URL}/coord/tasks" style="display:inline-block;margin-top:16px;background:#B45309;color:#fff;text-decoration:none;padding:10px 22px;border-radius:9px;font-size:13px;font-weight:700;">צפה במשימות</a>`
         );
         if (c.email) await sendEmail(c.email, `⚠️ ${list.length} משימות שמועדן היום`, html);
-        if (c.phone && !botTaskReminders) await sendWhatsApp(c.phone, `⚠️ *מועד היום*\n\n${list.map(t=>"• "+t.title).join("\n")}\n\nעוד רגע והמשימות באיחור.\n👈 ${APP_URL}/coord/tasks`);
+        if (c.phone && !botTaskReminders) await sendWhatsApp(c.phone, `⚠️ *מועד היום*\n\n${list.map(t=>"• "+t.title).join("\n")}\n\nעוד רגע והמשימות באיחור.\n👈 ${APP_URL}/coord/tasks`, tpl("tasks_due_today", [list.map(t=>"• "+t.title).join(" · ")]));
         digest.dueTodayByPerson.push({ name, count: list.length });
         results.dueTodayTasks++;
       }
@@ -234,7 +236,7 @@ export default async () => {
          <a href="${APP_URL}/coord/events" style="display:inline-block;margin-top:16px;background:#B45309;color:#fff;text-decoration:none;padding:10px 22px;border-radius:9px;font-size:13px;font-weight:700;">עדכן תוצאות</a>`
       );
       if (e.email) await sendEmail(e.email, `תחקיר ממתין: ${e.name}`, html);
-      if (e.phone) await sendWhatsApp(e.phone, `📋 *תחקיר אירוע ממתין*\n\n${e.name} — יש לעדכן תוצאות.\n👈 ${APP_URL}/coord/events`);
+      if (e.phone) await sendWhatsApp(e.phone, `📋 *תחקיר אירוע ממתין*\n\n${e.name} — יש לעדכן תוצאות.\n👈 ${APP_URL}/coord/events`, tpl("event_debrief_pending", [e.name]));
       results.undebriefed++;
       digest.undebriefedEvents.push(`${e.name} (${e.coord_name})`);
     }
@@ -262,7 +264,7 @@ export default async () => {
          <a href="${APP_URL}/coord/events" style="display:inline-block;margin-top:16px;background:#0D2744;color:#fff;text-decoration:none;padding:10px 22px;border-radius:9px;font-size:13px;font-weight:700;">צפה במשימות האירוע</a>`
       );
       if (e.email) await sendEmail(e.email, `עוד 3 ימים ל${e.name}`, html);
-      if (e.phone) await sendWhatsApp(e.phone, `🗓️ *עוד 3 ימים לאירוע*\n\n${e.name}${e.location?` — ${e.location}`:""}\nהכל מוכן?\n👈 ${APP_URL}/coord/events`);
+      if (e.phone) await sendWhatsApp(e.phone, `🗓️ *עוד 3 ימים לאירוע*\n\n${e.name}${e.location?` — ${e.location}`:""}\nהכל מוכן?\n👈 ${APP_URL}/coord/events`, tpl("event_in_3_days", [`${e.name}${e.location?` — ${e.location}`:""}`]));
       results.upcomingEvents++;
     }
   } catch (e: any) {
@@ -319,7 +321,7 @@ export default async () => {
           const html = wrap(`🔁 ${o.name}`, `<div style="font-size:14px;color:#374151;">שלום ${c.name}, ${line}</div>${o.agenda_template ? `<pre style="font-size:13px;color:#475569;white-space:pre-wrap;font-family:inherit;margin-top:10px;">${o.agenda_template}</pre>` : ""}
             <a href="${link}" style="display:inline-block;margin-top:16px;background:#0D2744;color:#fff;text-decoration:none;padding:10px 22px;border-radius:9px;font-size:13px;font-weight:700;">למערכת</a>`);
           if (c.email) await sendEmail(c.email, `תזכורת: ${o.name}`, html);
-          if (c.phone) await sendWhatsApp(c.phone, `🔁 *${o.name}*\n\nשלום ${c.name}, ${line}\n👈 ${link}`);
+          if (c.phone) await sendWhatsApp(c.phone, `🔁 *${o.name}*\n\nשלום ${c.name}, ${line}\n👈 ${link}`, tpl("routine_reminder", [o.name, c.name, line]));
         }
         results.routinesToday++;
       }
@@ -327,7 +329,7 @@ export default async () => {
         const admins = await sql`SELECT name, email, phone FROM users WHERE role='admin' AND status='active'`;
         const names = (todays as any[]).map(o => `${o.name}${o.time ? ` (${o.time})` : ""}`).join(", ");
         for (const a of admins as any[]) {
-          if (a.phone) await sendWhatsApp(a.phone, `🔁 *שגרות להיום*\n\n${names}\n👈 ${APP_URL}/admin/routines`);
+          if (a.phone) await sendWhatsApp(a.phone, `🔁 *שגרות להיום*\n\n${names}\n👈 ${APP_URL}/admin/routines`, tpl("routines_today", [names]));
         }
       }
 
@@ -342,7 +344,7 @@ export default async () => {
           <a href="${APP_URL}/admin/routines" style="display:inline-block;margin-top:16px;background:#0D2744;color:#fff;text-decoration:none;padding:10px 22px;border-radius:9px;font-size:13px;font-weight:700;">תעד עכשיו</a>`);
         for (const a of admins as any[]) {
           if (a.email) await sendEmail(a.email, "שגרות מאתמול ממתינות לתיעוד", html);
-          if (a.phone) await sendWhatsApp(a.phone, `📝 *לא תועד אתמול:* ${names}\n👈 ${APP_URL}/admin/routines`);
+          if (a.phone) await sendWhatsApp(a.phone, `📝 *לא תועד אתמול:* ${names}\n👈 ${APP_URL}/admin/routines`, tpl("routines_missed", [names]));
         }
         results.routinesUndocumented = (undocumented as any[]).length;
       }
@@ -403,7 +405,7 @@ export default async () => {
 
       for (const a of admins as any[]) {
         if (a.email) await sendEmail(a.email, "📊 סיכום יומי — פריטים לטיפול", html);
-        if (a.phone) await sendWhatsApp(a.phone, `📊 *סיכום יומי*\n\n${waLines}\n\n👈 ${APP_URL}/admin/dashboard`);
+        if (a.phone) await sendWhatsApp(a.phone, `📊 *סיכום יומי*\n\n${waLines}\n\n👈 ${APP_URL}/admin/dashboard`, tpl("daily_summary", [waLines.split("\n").join(" · ")]));
       }
     }
   } catch (e: any) {

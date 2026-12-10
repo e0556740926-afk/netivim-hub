@@ -133,3 +133,22 @@ export async function waState(db: Db): Promise<string> {
   const r = await waCall(db, "getStateInstance", undefined, 8000);
   return r.ok && r.data?.stateInstance ? String(r.data.stateInstance) : r.status ? `http_${r.status}` : "unreachable";
 }
+
+/**
+ * A notification to one person. Green API / inside the 24h window: the regular
+ * text. Outside the window on the official number: its own approved template
+ * (tpl) — and if that template isn't approved yet, the generic fallback template.
+ */
+export async function waNotify(db: Db, phone: string | null | undefined, text: string,
+  tpl?: { name: string; params: string[]; quickReplies?: string[] }): Promise<WaResult> {
+  if (!cloudEnabled() || !tpl) return waText(db, String(phone || ""), text);
+  const to = cloudTo(phone);
+  if (!to) return { ok: false, status: 0, data: null, error: "bad_phone" };
+  if (await inWindow(db, to)) {
+    const r = await cloudSend(textPayload(to, text));
+    if (!needsTemplate(r)) return wrap(r);
+  }
+  const t = await sendTemplate(to, tpl.name, { params: tpl.params, quickReplies: tpl.quickReplies });
+  if (t.ok) return t;
+  return viaFallbackTemplate(to, text);
+}

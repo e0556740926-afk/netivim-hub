@@ -1,5 +1,6 @@
 import { cloudEnabled } from "@/lib/wa-cloud";
-import { cloudAsGreen, cloudText } from "@/lib/wa-cloud-shim";
+import { cloudAsGreen, cloudNotify } from "@/lib/wa-cloud-shim";
+import { tpl, type TplSend } from "@/lib/wa-templates";
 
 const ID_INSTANCE = process.env.GREENAPI_ID_INSTANCE;
 const API_TOKEN = process.env.GREENAPI_API_TOKEN;
@@ -29,9 +30,9 @@ export function normalizePhoneKey(phone?: string | null): string | null {
   return chatId ? chatId.replace("@c.us", "") : null;
 }
 
-export async function sendWhatsApp(phone: string | null | undefined, message: string) {
+export async function sendWhatsApp(phone: string | null | undefined, message: string, template?: TplSend) {
   if (cloudEnabled()) {
-    const r = await cloudText(phone, message);
+    const r = await cloudNotify(phone, message, template);
     if (!r.ok) console.error("[wa-cloud] send failed:", r.error);
     return r.ok ? { ok: true, id: r.id } : { ok: false, reason: r.error || "cloud_error" };
   }
@@ -158,3 +159,11 @@ export function newLeadMsg(o: {
     `👈 ${APP_URL}/coord/leads`,
   ].filter(Boolean).join("\n");
 }
+
+// ── matching templates for the official number (outside the 24h window) ──
+export const taskAssignedTpl = (o: Parameters<typeof taskAssignedMsg>[0]) =>
+  tpl("task_assigned", [o.assigneeName, o.assignedBy || "ההנהלה", o.taskTitle, fmtDate(o.dueDate)]);
+export const newLeadTpl = (o: Parameters<typeof newLeadMsg>[0]) =>
+  tpl("new_lead", [o.coordName, o.leadName, o.leadPhone]);
+export const eventApprovedTpl = (o: Parameters<typeof eventApprovedMsg>[0]) =>
+  tpl("event_approved", [o.coordName, o.eventName, [fmtDate(o.eventDate), o.location].filter(Boolean).join(" · ")]);

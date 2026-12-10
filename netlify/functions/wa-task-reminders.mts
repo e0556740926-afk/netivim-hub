@@ -1,6 +1,7 @@
 import type { Config } from "@netlify/functions";
 import { neon } from "@neondatabase/serverless";
-import { waCall, waConfigured } from "../../lib/wa-transport";
+import { inWindow, sendTemplate, waCall, waConfigured } from "../../lib/wa-transport";
+import { cloudEnabled } from "../../lib/wa-cloud";
 
 /**
  * Two-way WhatsApp task reminders (bot v2), once a day at the hour set in
@@ -42,6 +43,21 @@ function toChatId(phone?: string | null): string | null {
 async function green(method: string, body: any): Promise<{ ok: boolean; id?: string; error?: string }> {
   const r = await waCall(sql as any, method, body);
   return r.ok ? { ok: true, id: r.id } : { ok: false, error: r.error || "send_failed" };
+}
+
+/**
+ * Buttons message. On the official number outside the 24h window, interactive
+ * buttons aren't allowed — the approved template with the same buttons (as
+ * quick replies carrying the same ids) goes instead.
+ */
+async function buttonsOrTemplate(chatId: string, payload: any, template: { name: string; params: string[]; quickReplies: string[] }) {
+  if (cloudEnabled() && !(await inWindow(sql as any, chatId.replace(/@.*/, "")))) {
+    const r = await sendTemplate(chatId.replace(/@.*/, ""), template.name, { params: template.params, quickReplies: template.quickReplies });
+    if (r.ok) return { ok: true, id: r.id };
+    // Template not approved yet → plain text (the generic fallback template), not a "buttons failed" strike.
+    return green("sendMessage", { chatId, message: String(payload.body || "") });
+  }
+  return green("sendInteractiveButtonsReply", payload);
 }
 
 function israelNow(d = new Date()) {
@@ -136,14 +152,15 @@ export default async (req: Request) => {
       sentAll = true;
       for (const t of list) {
         const body = `⏰ *תזכורת למשימה*\n\n*${t.title}*\n📅 ${dueLabel(t.due_date, now.date)}${t.priority === "urgent" ? " · 🔴 דחוף" : ""}`;
-        const r = await green("sendInteractiveButtonsReply", {
+        const r = await buttonsOrTemplate(chatId, {
           chatId, body, footer: "אפשר גם לענות: בוצע / מחר",
           buttons: [
             { buttonId: `rem_done:${t.id}`, buttonText: "✅ בוצע" },
             { buttonId: `rem_tomorrow:${t.id}`, buttonText: "⏰ מחר" },
             { buttonId: `rem_other:${t.id}`, buttonText: "📅 תאריך אחר" },
           ],
-        });
+        }, { name: "task_reminder", params: [t.title, `${dueLabel(t.due_date, now.date)}${t.priority === "urgent" ? " · 🔴 דחוף" : ""}`],
+             quickReplies: [`rem_done:${t.id}`, `rem_tomorrow:${t.id}`, `rem_other:${t.id}`] });
         await logOut(phoneKey, `${body}\n[✅ בוצע | ⏰ מחר | 📅 תאריך אחר]`, r.id, r.ok, "button");
         if (!r.ok) {
           console.error("[wa-reminders] buttons failed", r.error);
@@ -167,7 +184,8 @@ export default async (req: Request) => {
     const text = `⏰ *${list.length} משימות לטיפול היום*\n\n${lines.join("\n")}\n\nכתבו *בוצע 1 3* או *דחה 2 מחר*`;
     const buttons = [{ id: "my_tasks", label: "✅ המשימות שלי" }, { id: "rem_all_tomorrow", label: "⏰ דחה הכל למחר" }];
     let r = buttonsOn
-      ? await green("sendInteractiveButtonsReply", { chatId, body: text, buttons: buttons.map(b => ({ buttonId: b.id, buttonText: b.label })) })
+      ? await buttonsOrTemplate(chatId, { chatId, body: text, buttons: buttons.map(b => ({ buttonId: b.id, buttonText: b.label })) },
+          { name: "tasks_digest", params: [String(list.length), lines.join(" · ")], quickReplies: buttons.map(b => b.id) })
       : { ok: false } as { ok: boolean; id?: string };
     const mode = r.ok ? "button" : "text";
     if (!r.ok) r = await green("sendMessage", { chatId, message: `${text}\n\n*1* המשימות שלי  ·  *2* דחה הכל למחר` });

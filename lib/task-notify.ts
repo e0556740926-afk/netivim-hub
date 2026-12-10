@@ -1,6 +1,6 @@
 import sql from "@/lib/db";
 import { sendEmail, taskAssignedEmail } from "@/lib/email";
-import { sendWhatsApp, taskAssignedMsg } from "@/lib/whatsapp";
+import { sendWhatsApp, taskAssignedMsg, taskAssignedTpl } from "@/lib/whatsapp";
 import { sendPush } from "@/lib/push";
 import { hasColumn } from "@/lib/schema";
 
@@ -67,7 +67,7 @@ export async function notifyAssignees(task: any, newAssignees: string[], assigne
         }));
       }
       if (r.phone) {
-        jobs.push(sendWhatsApp(r.phone, taskAssignedMsg(payload(r))).then((res: any) => {
+        jobs.push(sendWhatsApp(r.phone, taskAssignedMsg(payload(r)), taskAssignedTpl(payload(r))).then((res: any) => {
           log.push({ channel: "whatsapp", to: r.name, ok: !!res?.ok, reason: res?.ok ? undefined : res?.reason, at: new Date().toISOString() });
         }));
       }

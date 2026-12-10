@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import sql from "@/lib/db";
 import { sendEmail, eventApprovedEmail } from "@/lib/email";
 import { sendPush } from "@/lib/push";
-import { sendWhatsApp, eventApprovedMsg } from "@/lib/whatsapp";
+import { sendWhatsApp, eventApprovedMsg, eventApprovedTpl } from "@/lib/whatsapp";
 import { logAudit } from "@/lib/audit";
 import { currentUser } from "@/lib/auth-server";
 import { canTouchEvent } from "@/lib/event-access";
@@ -71,7 +71,7 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
         await sendEmail({ to: r.email, subject, html });
         await sendPush(r.email, { title: "🎉 האירוע שלך אושר", body: p.eventName, url: "/coord/events" });
       }
-      if (r?.phone) await sendWhatsApp(r.phone, eventApprovedMsg(p));
+      if (r?.phone) await sendWhatsApp(r.phone, eventApprovedMsg(p), eventApprovedTpl(p));
       if (!r?.checklist_created) {
         await createEventChecklist(eid, r?.date ? String(r.date).slice(0,10) : null, r?.coord_name || null);
       }

@@ -6,6 +6,8 @@
 import sql from '@/lib/db'
 import {logAudit} from '@/lib/audit'
 import {sendWhatsApp,greenApi,toChatId} from '@/lib/whatsapp'
+import {cloudEnabled} from '@/lib/wa-cloud'
+import {sendTemplate} from '@/lib/wa-transport'
 import {regNo,whenLine} from '@/lib/veida'
 import {isSuppressed} from '@/lib/privacy'
 import {waPrivacyFooter} from '@/lib/privacy-texts'
@@ -46,7 +48,14 @@ export async function sendRegistrationConfirmation(p:{event:Ev;attendeeId:number
   const text=confirmationText(p)
   const chatId=toChatId(p.phone)
   let ok=false,err=''
-  if(p.event.page_design==='veida'&&chatId){
+  // Official number, conference: one uniform message for everyone — the approved
+  // template with the banner. A companion request follows as a short text.
+  if(cloudEnabled()&&p.event.page_design==='veida'&&!p.waitlisted){
+   const t=await sendTemplate(p.phone,'veida_registration_confirm',{headerImage:BANNER_URL(),params:[first(p.name)||'שלום',String(p.event.name),whenLine(p.event)||'—',regNo(p.attendeeId)]})
+   ok=t.ok;if(!ok)err=String(t.error||'').slice(0,200)
+   if(ok&&p.guest)await sendWhatsApp(p.phone,`בקשת המלווה (${p.guest}) ממתינה לאישור – נעדכן אותך כאן.`).catch(()=>null)
+  }
+  if(!ok&&p.event.page_design==='veida'&&chatId){
    const img=await greenApi('sendFileByUrl',{chatId,urlFile:BANNER_URL(),fileName:'veida.jpg',caption:text},20000).catch(()=>null)
    ok=!!(img?.ok&&img.data?.idMessage)
   }
