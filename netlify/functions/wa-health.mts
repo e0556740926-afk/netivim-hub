@@ -1,5 +1,6 @@
 import type { Config } from "@netlify/functions";
 import { neon } from "@neondatabase/serverless";
+import { waConfigured, waState, waProviderName } from "../../lib/wa-transport";
 
 /**
  * Hourly WhatsApp connection check for the bot. Asks Green API for the
@@ -12,22 +13,14 @@ import { neon } from "@neondatabase/serverless";
  */
 
 const sql = neon(process.env.DATABASE_URL!);
-const GREENAPI_ID = process.env.GREENAPI_ID_INSTANCE;
-const GREENAPI_TOKEN = process.env.GREENAPI_API_TOKEN;
 const RESEND_KEY = process.env.RESEND_API_KEY;
 const EMAIL_FROM = process.env.EMAIL_FROM || "נתיבים שטח <onboarding@resend.dev>";
 const APP_URL = process.env.NEXTAUTH_URL || "https://netivimportal.org";
 
 export default async () => {
-  if (!GREENAPI_ID || !GREENAPI_TOKEN) return Response.json({ skipped: "no green api config" });
-  let state = "unknown";
-  try {
-    const res = await fetch(`${(process.env.GREENAPI_API_URL || "https://api.green-api.com").replace(/\/$/, "")}/waInstance${GREENAPI_ID}/getStateInstance/${GREENAPI_TOKEN}`);
-    const data: any = await res.json().catch(() => null);
-    state = res.ok && data?.stateInstance ? String(data.stateInstance) : `http_${res.status}`;
-  } catch (e) {
-    state = "unreachable";
-  }
+  if (!waConfigured()) return Response.json({ skipped: "no whatsapp config" });
+  // Green API instance state, or the Cloud API number status mapped to "authorized".
+  const state = await waState(sql as any);
 
   let prev: string | null = null;
   try {
@@ -44,8 +37,8 @@ export default async () => {
       const admins = await sql`SELECT email FROM users WHERE role = 'admin' AND status = 'active' AND COALESCE(email,'') <> ''`;
       const html = `<div dir="rtl" style="font-family:Arial,sans-serif;font-size:14px;color:#1f2937">
         <p><b>בוט הוואטסאפ של נתיבים מנותק</b> (מצב: ${state}).</p>
-        <p>הבוט לא מקבל ולא שולח הודעות עד שיחובר מחדש. ברוב המקרים מספיק לפתוח וואטסאפ בטלפון של המספר המחובר;
-        אם זה לא עוזר — לסרוק מחדש את קוד ה-QR בחשבון Green API.</p>
+        <p>הבוט לא מקבל ולא שולח הודעות עד שיחובר מחדש (ספק: ${waProviderName()}). ב-Green API לרוב מספיק לפתוח וואטסאפ בטלפון של המספר
+        או לסרוק מחדש את קוד ה-QR; ב-Cloud API — לבדוק את מצב המספר ב-WhatsApp Manager של מטא.</p>
         <p><a href="${APP_URL}/admin/settings/whatsapp-bot">מסך הגדרות הבוט</a></p></div>`;
       for (const a of admins as any[]) {
         await fetch("https://api.resend.com/emails", {

@@ -1,5 +1,6 @@
 import type { Config } from "@netlify/functions";
 import { neon } from "@neondatabase/serverless";
+import { waCall, waConfigured } from "../../lib/wa-transport";
 
 /**
  * Sends scheduled WhatsApp messages (bot settings screen → "הודעות מתוזמנות")
@@ -14,8 +15,6 @@ import { neon } from "@neondatabase/serverless";
  */
 
 const sql = neon(process.env.DATABASE_URL!);
-const GREENAPI_ID = process.env.GREENAPI_ID_INSTANCE;
-const GREENAPI_TOKEN = process.env.GREENAPI_API_TOKEN;
 // Up to 30 rows a run, 3 at a time: a broadcast to a few dozen people (e.g. all
 // conference registrants) goes out in one or two runs instead of trickling for hours.
 const BATCH = 30;
@@ -33,21 +32,10 @@ function nextRun(sendAt: Date, repeat: string, now: Date): Date | null {
 
 const APP_URL = (process.env.NEXTAUTH_URL || "https://netivimportal.org").replace(/\/$/, "");
 
-/** One Green API call. */
+/** One WhatsApp call (Green API method names; Cloud API when WHATSAPP_PROVIDER=cloud). */
 async function call(method: string, payload: any, timeoutMs: number): Promise<{ ok: boolean; id?: string; error?: string }> {
-  const ctrl = new AbortController();
-  const t = setTimeout(() => ctrl.abort(), timeoutMs);
-  try {
-    const res = await fetch(`${(process.env.GREENAPI_API_URL || "https://api.green-api.com").replace(/\/$/, "")}/waInstance${GREENAPI_ID}/${method}/${GREENAPI_TOKEN}`, {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload), signal: ctrl.signal,
-    });
-    const data: any = await res.json().catch(() => null);
-    return res.ok && data?.idMessage ? { ok: true, id: data.idMessage } : { ok: false, error: `${res.status} ${JSON.stringify(data)}`.slice(0, 300) };
-  } catch (e: any) {
-    return { ok: false, error: e?.name === "AbortError" ? "timeout" : String(e).slice(0, 300) };
-  } finally {
-    clearTimeout(t);
-  }
+  const r = await waCall(sql as any, method, payload, timeoutMs);
+  return r.ok ? { ok: true, id: r.id } : { ok: false, error: r.error || "send_failed" };
 }
 
 /** Mirrors MAX_CAPTION_LENGTH in lib/whatsapp-bot/group-utils.ts. */
@@ -58,7 +46,7 @@ const MAX_CAPTION_LENGTH = 1024;
  * caption; text too long for a caption follows the file as its own message.
  */
 async function send(row: any): Promise<{ ok: boolean; id?: string; error?: string }> {
-  if (!GREENAPI_ID || !GREENAPI_TOKEN) return { ok: false, error: "no_config" };
+  if (!waConfigured()) return { ok: false, error: "no_config" };
   // media_url: a fixed public file of the site (e.g. /veida/*.jpg); media_id: an upload from the settings screen.
   const fileUrl = row.media_url || (row.media_id ? `${APP_URL}/api/wa-media/${row.media_id}` : "");
   if (!fileUrl) return call("sendMessage", { chatId: row.chat_id, message: row.body }, 8000);

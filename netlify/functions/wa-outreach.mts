@@ -1,5 +1,7 @@
 import type { Config } from "@netlify/functions";
 import { neon } from "@neondatabase/serverless";
+import { sendTemplate, waCall, waConfigured } from "../../lib/wa-transport";
+import { cloudEnabled } from "../../lib/wa-cloud";
 import { createHash } from "crypto";
 
 /**
@@ -18,26 +20,13 @@ import { createHash } from "crypto";
  */
 
 const sql = neon(process.env.DATABASE_URL!);
-const GREENAPI_ID = process.env.GREENAPI_ID_INSTANCE;
-const GREENAPI_TOKEN = process.env.GREENAPI_API_TOKEN;
 const APP_URL = (process.env.NEXTAUTH_URL || "https://netivimportal.org").replace(/\/$/, "");
 const START_HOUR = 10;
 const END_HOUR = 23;
 
 async function call(method: string, payload: any, timeoutMs: number): Promise<{ ok: boolean; id?: string; error?: string }> {
-  const ctrl = new AbortController();
-  const t = setTimeout(() => ctrl.abort(), timeoutMs);
-  try {
-    const res = await fetch(`${(process.env.GREENAPI_API_URL || "https://api.green-api.com").replace(/\/$/, "")}/waInstance${GREENAPI_ID}/${method}/${GREENAPI_TOKEN}`, {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload), signal: ctrl.signal,
-    });
-    const data: any = await res.json().catch(() => null);
-    return res.ok && data?.idMessage ? { ok: true, id: data.idMessage } : { ok: false, error: `${res.status} ${JSON.stringify(data)}`.slice(0, 300) };
-  } catch (e: any) {
-    return { ok: false, error: e?.name === "AbortError" ? "timeout" : String(e).slice(0, 300) };
-  } finally {
-    clearTimeout(t);
-  }
+  const r = await waCall(sql as any, method, payload, timeoutMs);
+  return r.ok ? { ok: true, id: r.id } : { ok: false, error: r.error || "send_failed" };
 }
 
 /** Israel wall-clock hour and weekday (0 = Sunday). */
@@ -100,7 +89,7 @@ async function log(phoneKey: string, body: string, id: string | null, kind: stri
 }
 
 export default async () => {
-  if (!GREENAPI_ID || !GREENAPI_TOKEN) return Response.json({ skipped: "no_config" });
+  if (!waConfigured()) return Response.json({ skipped: "no_config" });
   const { hour, wd } = israelNow();
   if (wd === 6 || (wd === 5 && hour >= 14) || hour < START_HOUR || hour >= END_HOUR) return Response.json({ skipped: "quiet_hours" });
 
@@ -111,7 +100,7 @@ export default async () => {
     return Response.json({ skipped: "table not created yet" });
   }
   const [settings] = await sql`SELECT last_state FROM whatsapp_bot_settings LIMIT 1`;
-  if (settings?.last_state && settings.last_state !== "authorized") return Response.json({ skipped: `bot ${settings.last_state}` });
+  if (!cloudEnabled() && settings?.last_state && settings.last_state !== "authorized") return Response.json({ skipped: `bot ${settings.last_state}` });
 
   // Test rows first, then by id. One person per run.
   const rows = await sql`UPDATE event_outreach SET status = 'sending', updated_at = now()
@@ -133,6 +122,29 @@ export default async () => {
   if (supp) {
     await sql`UPDATE event_outreach SET status = 'declined', last_error = 'הנמען ביקש הסרה — לא נשלח', updated_at = now() WHERE id = ${row.id}`;
     return Response.json({ skipped: "suppressed" });
+  }
+
+  // Official number: the invitation is the approved marketing template (image
+  // header + quick replies). Its buttons come back as outreach_yes / _no / _stop.
+  if (cloudEnabled()) {
+    const first = String(row.first_name || "").trim().replace(/^\?$/, "");
+    const tpl = process.env.WA_OUTREACH_TEMPLATE || "academy_invite";
+    const r = await sendTemplate(phoneKey, tpl, {
+      params: [first || "חבר"],
+      headerImage: `${APP_URL}/academy/exposure-day-v2.jpg`,
+      quickReplies: ["outreach_yes", "outreach_no", "outreach_stop"],
+    });
+    if (!r.ok) {
+      // Template missing / not approved yet / paused: keep the row queued and try again later.
+      const code = Number(r.data?.error?.code);
+      const notReady = [132001, 132015, 132016, 132000].includes(code);
+      await sql`UPDATE event_outreach SET status = ${notReady ? "queued" : "failed"}, last_error = ${`${notReady ? "התבנית עדיין לא מאושרת: " : ""}${r.error || "השליחה נכשלה"}`.slice(0, 300)}, updated_at = now() WHERE id = ${row.id}`;
+      console.error("[wa-outreach] template failed", row.id, code, r.error);
+      return Response.json({ failed: notReady ? 0 : 1, waiting_for_template: notReady });
+    }
+    await sql`UPDATE event_outreach SET status = 'sent', sent_at = now(), last_error = NULL, updated_at = now() WHERE id = ${row.id}`;
+    await log(phoneKey, `[תבנית ${tpl}] ` + caption(first, ev?.date) + "\n[כן, אשמח להשתתף | לא תודה | הסרה מרשימת התפוצה]", r.id || null, "outreach");
+    return Response.json({ sent: 1, template: tpl });
   }
 
   const text = caption(String(row.first_name || "").trim().replace(/^\?$/, ""), ev?.date);

@@ -14,7 +14,7 @@ import { stopPhone } from "@/lib/privacy";
 import { handleOutreachReply } from "@/lib/whatsapp-bot/outreach";
 
 /** "הסר" / "stop" — an opt-out, from anyone who isn't staff, handled before anything else. */
-const STOP_RE = /^\s*(הסר|הסירו|הסרה|להסיר|הסר אותי|stop|unsubscribe)\s*[.!]?\s*$/i;
+const STOP_RE = /^\s*(הסר|הסירו|הסרה|להסיר|הסר אותי|הסרה מרשימת התפוצה|stop|unsubscribe)\s*[.!]?\s*$/i;
 const STOP_REPLY = "הוסרת ✓ לא נשלח לך עוד הודעות.\nאם התכוונת לבטל את ההרשמה לאירוע, כתוב *ביטול*.";
 const RATE_LIMIT_PER_MIN = 30;
 
@@ -35,7 +35,9 @@ export async function processIncoming(p: {
   phoneKey: string; input: IncomingInput; waMessageId: string | null | undefined; senderName: string | null;
   ownPhone: string | null; rawType?: string; rawMessage?: any;
 }): Promise<void> {
-  const { phoneKey, input, waMessageId, senderName, ownPhone, rawType, rawMessage } = p;
+  const { phoneKey, waMessageId, senderName, ownPhone, rawType, rawMessage } = p;
+  // The invitation template's "remove me" quick reply = typing הסר.
+  const input = p.input?.buttonId === "outreach_stop" ? { ...p.input, text: "הסר", buttonId: null } : p.input;
   try {
     if (waMessageId) {
       const seen = await sql`SELECT 1 FROM whatsapp_messages WHERE wa_message_id = ${waMessageId} LIMIT 1`;

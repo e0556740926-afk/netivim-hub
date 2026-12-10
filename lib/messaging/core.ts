@@ -5,6 +5,7 @@
 import { normalizeRow, normalizePhone, normalizeEmail, type Channel, type NormalizedRow } from "./normalize"
 import { renderEmailHtml, personalizeHtml, personalizeText, plainTextFromEmail, renderSms, type EmailContent, EMPTY_EMAIL, EMPTY_SMS, contentProblems, lawProblems } from "./render"
 import { send019, sms019Missing, toLocalIL, errLabel } from "./sms019"
+import { waCall, waConfigured, waProviderName } from "../wa-transport"
 
 export type Db = {
   (strings: TemplateStringsArray, ...values: any[]): Promise<any[]>
@@ -47,9 +48,9 @@ export function channelStatus(env: Env): Record<Channel, ChannelStatus> {
  */
 function waStatus(env: Env): ChannelStatus {
   const missing: string[] = []
-  if (!env.GREENAPI_ID_INSTANCE || !env.GREENAPI_API_TOKEN) missing.push("חיבור Green API של מספר הבוט (GREENAPI_ID_INSTANCE / GREENAPI_API_TOKEN)")
+  if (!waConfigured()) missing.push("חיבור וואטסאפ למספר הבוט (Cloud API: WHATSAPP_PROVIDER=cloud + WA_CLOUD_*, או Green API)")
   if (env.MESSAGING_WA_ENABLED !== "true") missing.push("הפעלה מפורשת של קמפייני WhatsApp לנרשמי אירועים (MESSAGING_WA_ENABLED=true)")
-  return { channel: "whatsapp", provider: "Green API · מספר הבוט", connected: missing.length === 0, missing,
+  return { channel: "whatsapp", provider: `${waProviderName()} · מספר הבוט`, connected: missing.length === 0, missing,
     note: "נשלח ממספר הבוט, רק לקהלים שיובאו מאירוע (נרשמים שמסרו את המספר בעצמם), בקצב של הודעה בשנייה." }
 }
 
@@ -601,7 +602,6 @@ async function deliverSmsBatch(db: Db, env: Env, c: any, rows: any[], log: Recor
  */
 async function deliverWaBatch(db: Db, env: Env, c: any, rows: any[], log: Record<string, number>, deadline: number) {
   const content = { ...(c.approved_content || c.content || {}) }
-  const base = `${(env.GREENAPI_API_URL || "https://api.green-api.com").replace(/\/$/, "")}/waInstance${env.GREENAPI_ID_INSTANCE}`
   const people = await db`SELECT id, full_name FROM msg_recipients WHERE id = ANY(${rows.map(r => Number(r.recipient_id))}::int[])`
   const byId = new Map(people.map(p => [Number(p.id), p]))
   for (let i = 0; i < rows.length; i++) {
@@ -618,25 +618,21 @@ async function deliverWaBatch(db: Db, env: Env, c: any, rows: any[], log: Record
     }
     const p = byId.get(Number(r.recipient_id)) || {}
     const text = personalizeText(String(content.text || ""), { first_name: String(p.full_name || "").trim().split(/\s+/)[0] || "", full_name: p.full_name || "" }).trim()
-    let res: Response | null = null, body: any = null
-    try {
-      const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 10000)
-      res = await fetch(`${base}/sendMessage/${env.GREENAPI_API_TOKEN}`, { method: "POST", signal: ctrl.signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chatId: `${digits}@c.us`, message: text }) })
-      clearTimeout(timer)
-      try { body = await res.json() } catch {}
-    } catch (e: any) {
-      await db`UPDATE msg_campaign_recipients SET status = 'unknown', locked_until = NULL, last_error = ${"אין תשובה מ-Green API: " + String(e?.name || e).slice(0, 100)}, updated_at = now() WHERE id = ${r.id}`
-      log.unknown++; continue
-    }
-    if (res.ok && body?.idMessage) {
-      await db`UPDATE msg_campaign_recipients SET status = 'accepted', provider_id = ${String(body.idMessage)}, sent_at = now(), locked_until = NULL, last_error = '', updated_at = now() WHERE id = ${r.id}`
+    // Green API or the official Cloud API (outside the 24h window: the fallback utility template).
+    const res = await waCall(db as any, "sendMessage", { chatId: `${digits}@c.us`, message: text }, 10000)
+    const via = waProviderName()
+    if (res.ok && res.id) {
+      await db`UPDATE msg_campaign_recipients SET status = 'accepted', provider_id = ${String(res.id)}, sent_at = now(), locked_until = NULL, last_error = '', updated_at = now() WHERE id = ${r.id}`
       log.accepted++
+    } else if (res.status === 0 && res.error !== "bad_phone" && res.error !== "outside_24h_no_template") {
+      await db`UPDATE msg_campaign_recipients SET status = 'unknown', locked_until = NULL, last_error = ${("אין תשובה מ-" + via + ": " + String(res.error || "")).slice(0, 200)}, updated_at = now() WHERE id = ${r.id}`
+      log.unknown++; continue
     } else if (RETRYABLE.has(res.status)) {
       const [x] = await db`UPDATE msg_campaign_recipients SET status = CASE WHEN attempts >= 3 THEN 'failed' ELSE 'queued' END,
-          next_attempt_at = now() + (interval '2 minutes' * attempts), locked_until = NULL, last_error = ${"Green API החזיר " + res.status}, updated_at = now() WHERE id = ${r.id} RETURNING status`
+          next_attempt_at = now() + (interval '2 minutes' * attempts), locked_until = NULL, last_error = ${via + " החזיר " + res.status}, updated_at = now() WHERE id = ${r.id} RETURNING status`
       if (x?.status === "queued") log.retried++; else log.failed++
     } else {
-      await db`UPDATE msg_campaign_recipients SET status = 'failed', locked_until = NULL, last_error = ${"Green API דחה את ההודעה (" + res.status + ")"}, updated_at = now() WHERE id = ${r.id}`
+      await db`UPDATE msg_campaign_recipients SET status = 'failed', locked_until = NULL, last_error = ${(via + " דחה את ההודעה (" + res.status + "): " + String(res.error || "")).slice(0, 300)}, updated_at = now() WHERE id = ${r.id}`
       log.failed++
     }
     if (i < rows.length - 1) await new Promise(ok => setTimeout(ok, 1000))

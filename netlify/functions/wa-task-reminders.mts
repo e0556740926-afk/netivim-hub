@@ -1,5 +1,6 @@
 import type { Config } from "@netlify/functions";
 import { neon } from "@neondatabase/serverless";
+import { waCall, waConfigured } from "../../lib/wa-transport";
 
 /**
  * Two-way WhatsApp task reminders (bot v2), once a day at the hour set in
@@ -23,8 +24,6 @@ import { neon } from "@neondatabase/serverless";
  */
 
 const sql = neon(process.env.DATABASE_URL!);
-const GREENAPI_ID = process.env.GREENAPI_ID_INSTANCE;
-const GREENAPI_TOKEN = process.env.GREENAPI_API_TOKEN;
 const MAX_PER_TASK = 5;
 const GAP_MS = 700;
 
@@ -41,20 +40,8 @@ function toChatId(phone?: string | null): string | null {
 }
 
 async function green(method: string, body: any): Promise<{ ok: boolean; id?: string; error?: string }> {
-  if (!GREENAPI_ID || !GREENAPI_TOKEN) return { ok: false, error: "no_config" };
-  const ctrl = new AbortController();
-  const t = setTimeout(() => ctrl.abort(), 8000);
-  try {
-    const res = await fetch(`${(process.env.GREENAPI_API_URL || "https://api.green-api.com").replace(/\/$/, "")}/waInstance${GREENAPI_ID}/${method}/${GREENAPI_TOKEN}`, {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: ctrl.signal,
-    });
-    const data: any = await res.json().catch(() => null);
-    return res.ok && data?.idMessage ? { ok: true, id: data.idMessage } : { ok: false, error: `${res.status} ${JSON.stringify(data)}` };
-  } catch (e: any) {
-    return { ok: false, error: String(e?.name === "AbortError" ? "timeout" : e) };
-  } finally {
-    clearTimeout(t);
-  }
+  const r = await waCall(sql as any, method, body);
+  return r.ok ? { ok: true, id: r.id } : { ok: false, error: r.error || "send_failed" };
 }
 
 function israelNow(d = new Date()) {

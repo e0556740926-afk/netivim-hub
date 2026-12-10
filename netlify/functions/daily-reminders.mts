@@ -1,5 +1,6 @@
 import type { Config } from "@netlify/functions";
 import { neon } from "@neondatabase/serverless";
+import { waCall, waConfigured } from "../../lib/wa-transport";
 
 /**
  * Runs once a day (07:00 UTC / 09:00/10:00 Israel time depending on DST).
@@ -24,8 +25,6 @@ const sql = neon(process.env.DATABASE_URL!);
 
 const RESEND_KEY = process.env.RESEND_API_KEY;
 const EMAIL_FROM = process.env.EMAIL_FROM || "נתיבים שטח <onboarding@resend.dev>";
-const GREENAPI_ID = process.env.GREENAPI_ID_INSTANCE;
-const GREENAPI_TOKEN = process.env.GREENAPI_API_TOKEN;
 const APP_URL = process.env.NEXTAUTH_URL || "https://ornate-caramel-83bd4f.netlify.app";
 
 async function sendEmail(to: string, subject: string, html: string) {
@@ -52,18 +51,12 @@ function toChatId(phone?: string | null): string | null {
 }
 
 async function sendWhatsApp(phone: string | null | undefined, message: string) {
-  if (!GREENAPI_ID || !GREENAPI_TOKEN) return;
+  if (!waConfigured()) return;
   const chatId = toChatId(phone);
   if (!chatId) return;
-  try {
-    await fetch(`${(process.env.GREENAPI_API_URL || "https://api.green-api.com").replace(/\/$/, "")}/waInstance${GREENAPI_ID}/sendMessage/${GREENAPI_TOKEN}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ chatId, message }),
-    });
-  } catch (e) {
-    console.error("[reminders] whatsapp failed:", e);
-  }
+  // Green API or the official Cloud API (WHATSAPP_PROVIDER=cloud) — see lib/wa-transport.ts.
+  const r = await waCall(sql as any, "sendMessage", { chatId, message });
+  if (!r.ok) console.error("[reminders] whatsapp failed:", r.error);
 }
 
 function wrap(title: string, bodyHtml: string) {

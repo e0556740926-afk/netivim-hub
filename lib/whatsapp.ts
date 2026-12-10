@@ -72,7 +72,7 @@ export function greenApiUrl(method: string): string | null {
 
 /** POST/GET to a Green API method with a timeout. Never throws. */
 export async function greenApi(method: string, body?: any, timeoutMs = 8000): Promise<{ ok: boolean; status: number; data: any; error?: string }> {
-  if (cloudEnabled()) return cloudAsGreen(method, body);
+  if (cloudEnabled()) return cloudAsGreen(method, body, timeoutMs);
   const url = greenApiUrl(method);
   if (!url) return { ok: false, status: 0, data: null, error: "no_config" };
   const ctrl = new AbortController();
