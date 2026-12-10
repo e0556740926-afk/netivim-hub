@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { normalizePhoneKey } from "@/lib/whatsapp";
-import { cloudCall, ensureWabaSubscribed, parseCloudWebhook, verifySignature } from "@/lib/wa-cloud";
+import { cloudCall, ensureWabaSubscribed, parseCloudWebhook, verifySignature, wabaId } from "@/lib/wa-cloud";
 import sql from "@/lib/db";
 import { processIncoming } from "@/lib/whatsapp-bot/incoming";
 
@@ -61,7 +61,7 @@ async function diag(kind: string, note: string) {
 /** Subscription + number status, straight from Meta (no secrets stored). */
 async function diagnose() {
   const sub = await ensureWabaSubscribed();
-  const apps = await cloudCall(`${process.env.WA_CLOUD_WABA_ID}/subscribed_apps`, undefined, 8000);
+  const apps = await cloudCall(`${wabaId()}/subscribed_apps`, undefined, 8000);
   const num = await cloudCall(`${process.env.WA_CLOUD_PHONE_NUMBER_ID}?fields=display_phone_number,status,verified_name,name_status,platform_type,code_verification_status,quality_rating`, undefined, 8000);
   await diag("subscribe", JSON.stringify({ sub, apps: apps.ok ? apps.data : apps.error, number: num.ok ? num.data : num.error }));
 }

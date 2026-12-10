@@ -88,12 +88,19 @@ export async function cloudState(): Promise<{ ok: boolean; state: string; qualit
 }
 
 /**
+ * The WhatsApp account that owns the number (Business settings → WhatsApp accounts).
+ * WA_CLOUD_ACCOUNT_ID wins: WA_CLOUD_WABA_ID first held the "messaging account" id
+ * from Meta's new account structure, which subscribed_apps rejects.
+ */
+export const wabaId = () => process.env.WA_CLOUD_ACCOUNT_ID || process.env.WA_CLOUD_WABA_ID || "";
+
+/**
  * Meta only delivers incoming messages when the WhatsApp Business Account is
  * subscribed to our app (POST /{waba}/subscribed_apps). Idempotent — checks first.
  */
 export async function ensureWabaSubscribed(): Promise<{ ok: boolean; changed: boolean; error?: string }> {
-  const waba = process.env.WA_CLOUD_WABA_ID;
-  if (!waba) return { ok: false, changed: false, error: "no WA_CLOUD_WABA_ID" };
+  const waba = wabaId();
+  if (!waba) return { ok: false, changed: false, error: "no WA_CLOUD_ACCOUNT_ID" };
   const cur = await cloudCall(`${waba}/subscribed_apps`, undefined, 8000);
   if (cur.ok && Array.isArray(cur.data?.data) && cur.data.data.length > 0) return { ok: true, changed: false };
   const r = await cloudCall(`${waba}/subscribed_apps`, {}, 8000);
