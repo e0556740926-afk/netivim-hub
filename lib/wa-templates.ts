@@ -37,7 +37,7 @@ export const STAFF_TEMPLATES: TplDef[] = [
     example: ["ערב הורים בבני ברק"], buttons: [OPEN] },
   { name: "event_in_3_days", body: "🗓️ *עוד 3 ימים לאירוע*\n\n{{1}}\nהכל מוכן? אפשר לבדוק את הפרטים במערכת.",
     example: ["ערב הורים בבני ברק — אולם הקהילה"], buttons: [OPEN] },
-  { name: "routine_reminder", body: "🔁 *{{1}}*\n\nשלום {{2}}, {{3}}\nאפשר לעדכן במערכת.",
+  { name: "routine_reminder", body: "🔁 *תזכורת לשגרה: {{1}}*\n\nשלום {{2}},\nלגבי השגרה: {{3}}\n\nאפשר לעדכן במערכת.",
     example: ["ישיבת צוות", "חיים", "היום (שלישי) בשעה 10:00: ישיבת צוות."], buttons: [OPEN] },
   { name: "routines_today", body: "🔁 *שגרות להיום*\n\n{{1}}\n\nאפשר לעדכן במערכת.",
     example: ["ישיבת צוות (10:00), דיווח שבועי"], buttons: [OPEN] },
