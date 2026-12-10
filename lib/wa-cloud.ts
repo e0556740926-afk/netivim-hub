@@ -87,6 +87,19 @@ export async function cloudState(): Promise<{ ok: boolean; state: string; qualit
   return { ok: true, state: s === "CONNECTED" || s === "" ? "authorized" : s.toLowerCase(), quality: r.data?.quality_rating, name: r.data?.verified_name };
 }
 
+/**
+ * Meta only delivers incoming messages when the WhatsApp Business Account is
+ * subscribed to our app (POST /{waba}/subscribed_apps). Idempotent — checks first.
+ */
+export async function ensureWabaSubscribed(): Promise<{ ok: boolean; changed: boolean; error?: string }> {
+  const waba = process.env.WA_CLOUD_WABA_ID;
+  if (!waba) return { ok: false, changed: false, error: "no WA_CLOUD_WABA_ID" };
+  const cur = await cloudCall(`${waba}/subscribed_apps`, undefined, 8000);
+  if (cur.ok && Array.isArray(cur.data?.data) && cur.data.data.length > 0) return { ok: true, changed: false };
+  const r = await cloudCall(`${waba}/subscribed_apps`, {}, 8000);
+  return { ok: r.ok, changed: r.ok, error: r.ok ? undefined : r.error };
+}
+
 // ── incoming webhook ─────────────────────────────────────────────────
 /** X-Hub-Signature-256 = "sha256=" + HMAC-SHA256(raw body, app secret). */
 export function verifySignature(raw: string, header: string | null, secret: string | undefined): boolean {

@@ -1,6 +1,7 @@
 import type { Config } from "@netlify/functions";
 import { neon } from "@neondatabase/serverless";
 import { waConfigured, waState, waProviderName } from "../../lib/wa-transport";
+import { cloudEnabled, ensureWabaSubscribed } from "../../lib/wa-cloud";
 
 /**
  * Hourly WhatsApp connection check for the bot. Asks Green API for the
@@ -21,6 +22,11 @@ export default async () => {
   if (!waConfigured()) return Response.json({ skipped: "no whatsapp config" });
   // Green API instance state, or the Cloud API number status mapped to "authorized".
   const state = await waState(sql as any);
+  // Official number: make sure Meta delivers incoming messages to our webhook.
+  if (cloudEnabled()) {
+    const sub = await ensureWabaSubscribed();
+    console.log("[wa-health] waba subscription", JSON.stringify(sub));
+  }
 
   let prev: string | null = null;
   try {
