@@ -1139,3 +1139,11 @@ CREATE TABLE IF NOT EXISTS event_outreach (
   UNIQUE (event_id, phone_tail)
 );
 CREATE INDEX IF NOT EXISTS event_outreach_tail_idx ON event_outreach(phone_tail, status);
+
+-- WhatsApp Cloud API diagnostics (webhook subscription checks, rejected webhooks). Small, trimmed by hand.
+CREATE TABLE IF NOT EXISTS wa_diag (
+  id serial PRIMARY KEY,
+  at timestamptz NOT NULL DEFAULT now(),
+  kind text NOT NULL,
+  note text NOT NULL DEFAULT ''
+);
