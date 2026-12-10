@@ -30,7 +30,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   const raw = await req.text();
-  if (!verifySignature(raw, req.headers.get("x-hub-signature-256"), process.env.WA_CLOUD_APP_SECRET)) {
+  if (!verifySignature(raw, req.headers.get("x-hub-signature-256"), process.env.WA_CLOUD_APP_SECRET || process.env.A_CLOUD_APP_SECRET)) { // A_… = the name it was saved under in Netlify
     await diag("bad_signature", `len=${raw.length} sig=${req.headers.get("x-hub-signature-256") ? "yes" : "no"}`);
     return NextResponse.json({ error: "bad signature" }, { status: 401 });
   }

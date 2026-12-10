@@ -103,6 +103,7 @@ export async function ensureWabaSubscribed(): Promise<{ ok: boolean; changed: bo
 // ── incoming webhook ─────────────────────────────────────────────────
 /** X-Hub-Signature-256 = "sha256=" + HMAC-SHA256(raw body, app secret). */
 export function verifySignature(raw: string, header: string | null, secret: string | undefined): boolean {
+  secret = String(secret || "").trim(); // a pasted secret often carries a trailing space / newline
   if (!secret || !header?.startsWith("sha256=")) return false;
   const expected = createHmac("sha256", secret).update(raw, "utf8").digest("hex");
   const a = Buffer.from(header.slice(7)), b = Buffer.from(expected);
