@@ -8,6 +8,7 @@ import { EMPTY_ATTENDEE, EMPTY_VENDOR, VENDOR_CATEGORIES, InputClass } from "./s
 import EventRegistrationBuilder from './EventRegistrationBuilder'
 import InvitesPanel from './InvitesPanel'
 import BotInfoEditor from './BotInfoEditor'
+import ChannelsPanel from './ChannelsPanel'
 import { useRouter } from "next/navigation"
 import { useAuth } from "@/lib/auth-context"
 
@@ -20,10 +21,10 @@ export default function EventManageModal({ event, onClose, onChanged, initialTab
   event: any | null
   onClose: () => void
   onChanged: () => void
-  initialTab?:'attendees'|'registration'|'invites'|'botinfo'
+  initialTab?:'attendees'|'registration'|'invites'|'botinfo'|'channels'
 }) {
   const { success, error: showError } = useToast()
-  const [tab, setTab] = useState<"attendees"|"vendors"|"registration"|"invites"|"botinfo">(initialTab)
+  const [tab, setTab] = useState<"attendees"|"vendors"|"registration"|"invites"|"botinfo"|"channels">(initialTab)
   const [attendees, setAttendees] = useState<any[]>([])
   const [vendors, setVendors] = useState<any[]>([])
   const [newAttendee, setNewAttendee] = useState({...EMPTY_ATTENDEE})
@@ -88,10 +89,11 @@ export default function EventManageModal({ event, onClose, onChanged, initialTab
         <button onClick={()=>setTab("vendors")} className={`flex-1 py-1.5 rounded-[8px] text-xs font-bold transition-colors ${tab==="vendors"?"bg-white text-[#193d33] shadow-sm":"text-[#63756b]"}`}>ספקים ({vendors.length})</button>
         <button onClick={()=>setTab('registration')} className={`flex-1 py-1.5 rounded-[8px] text-xs font-bold transition-colors ${tab==='registration'?'bg-white text-[#193d33] shadow-sm':'text-[#63756b]'}`}>טופס רישום</button>
         <button onClick={()=>setTab('invites')} className={`flex-1 py-1.5 rounded-[8px] text-xs font-bold transition-colors ${tab==='invites'?'bg-white text-[#193d33] shadow-sm':'text-[#63756b]'}`}>הזמנות</button>
+        <button onClick={()=>setTab('channels')} className={`flex-1 py-1.5 rounded-[8px] text-xs font-bold transition-colors ${tab==='channels'?'bg-white text-[#193d33] shadow-sm':'text-[#63756b]'}`}>קבוצות פרסום</button>
         <button onClick={()=>setTab('botinfo')} className={`flex-1 py-1.5 rounded-[8px] text-xs font-bold transition-colors ${tab==='botinfo'?'bg-white text-[#193d33] shadow-sm':'text-[#63756b]'}`}>מידע לבוט</button>
       </div>
 
-      {tab==='botinfo'&&event?<BotInfoEditor eventId={event.id}/>:tab==='invites'&&event?<InvitesPanel eventId={event.id}/>:tab==='registration'&&event?<EventRegistrationBuilder key={event.id} event={event}/>:tab === "attendees" ? <>
+      {tab==='channels'&&event?<ChannelsPanel eventId={event.id}/>:tab==='botinfo'&&event?<BotInfoEditor eventId={event.id}/>:tab==='invites'&&event?<InvitesPanel eventId={event.id}/>:tab==='registration'&&event?<EventRegistrationBuilder key={event.id} event={event}/>:tab === "attendees" ? <>
         <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2 mb-3">
           <input value={newAttendee.name} onChange={e=>setNewAttendee(a=>({...a,name:e.target.value}))} placeholder="שם *" className={InputClass}/>
           <input value={newAttendee.phone} onChange={e=>setNewAttendee(a=>({...a,phone:e.target.value}))} placeholder="טלפון" className={InputClass}/>
@@ -106,6 +108,7 @@ export default function EventManageModal({ event, onClose, onChanged, initialTab
                   <div className="text-sm font-semibold">{a.name}</div>
                   <div className="text-xs text-[#94A3B8]">{a.phone}{a.companion_of?(a.declined_at?" · מלווה לא אושר":a.waitlisted?" · מלווה ממתין לאישור":" · מלווה מאושר"):a.waitlisted?" · ברשימת המתנה":a.checked_in?" · הגיע/ה ✓":""}</div>
                   {a.companion_of&&<div className="text-xs text-[#7E5F28]">מלווה של {hostName(a.companion_of)||"נרשם"}{a.registration_answers?.role_org?` · ${a.registration_answers.role_org}`:""}</div>}
+                  {a.channel_name&&!a.companion_of&&<div className="text-xs text-[#7E5F28]">הגיע מקבוצה: {a.channel_name}</div>}
                   {a.inviter_name&&!a.companion_of&&<div className="text-xs text-[#63756b]">הוזמן על ידי {a.inviter_name}</div>}
                   {a.source==='registration'&&<div className="text-xs text-[#28634e]">נרשם דרך הטופס · {a.created_at?new Date(a.created_at).toLocaleString('he-IL'):''}</div>}
                   {a.registration_fields?.length>0&&<details className="er-attendee-answers"><summary>פרטי ההרשמה</summary><dl>{a.registration_fields.map((f:any)=><div key={f.id}><dt>{f.label}</dt><dd>{typeof a.registration_answers?.[f.id]==='boolean'?(a.registration_answers[f.id]?'כן':'לא'):String(a.registration_answers?.[f.id]||'—')}</dd></div>)}</dl></details>}

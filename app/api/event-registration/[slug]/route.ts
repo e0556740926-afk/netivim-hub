@@ -45,6 +45,16 @@ async function refUser(ref:string|null){
  try{const [u]=await sql`SELECT id FROM users WHERE slug=${ref} AND deleted_at IS NULL LIMIT 1`;return u?.id??null}catch{return null}
 }
 
+/** Publicity-group link (?g=<code>) → the group id. A deleted group still counts. Never throws. */
+async function channelFor(eventId:number,code:unknown){
+ if(typeof code!=='string'||!/^[a-z0-9]{4,16}$/.test(code))return null
+ try{
+  if(!await hasColumn('event_attendees','channel_id'))return null
+  const [c]=await sql`SELECT id FROM event_channels WHERE event_id=${eventId} AND code=${code} LIMIT 1`
+  return c?.id??null
+ }catch{return null}
+}
+
 export async function GET(req:NextRequest,ctx:{params:Promise<{slug:string}>}){
  try{const {slug}=await ctx.params,r=await publicForm(slug),open=r.enabled&&!['done','cancelled'].includes(r.status)
   const inv=r.page_design==='veida'?await inviteFor(Number(r.id),req.nextUrl.searchParams.get('i')):null
@@ -77,6 +87,9 @@ export async function POST(req:NextRequest,ctx:{params:Promise<{slug:string}>}){
    await sql`UPDATE event_attendees SET marketing_opt_in=marketing_opt_in OR ${consent.marketing},age_band=COALESCE(${consent.age},age_band),
      companion_ack=companion_ack OR ${consent.companionAck},consent_id=COALESCE(${consentId},consent_id) WHERE id=${attendeeId}`
   }
+  // First group wins: someone who registers again through another group keeps the original tag.
+  const channel=await channelFor(Number(r.id),d.g)
+  if(channel){try{await sql`UPDATE event_attendees SET channel_id=COALESCE(channel_id,${channel}) WHERE id=${attendeeId}`}catch{}}
   if(r.page_design==='veida'&&await hasColumn('event_attendees','companion_of')){
    // Someone who cancelled through the bot and registers again is active again.
    if(result.already_registered)await sql`UPDATE event_attendees SET declined_at=NULL,waitlisted=false WHERE id=${attendeeId} AND companion_of IS NULL AND declined_at IS NOT NULL`

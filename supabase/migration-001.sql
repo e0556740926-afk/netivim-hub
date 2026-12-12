@@ -1159,3 +1159,7 @@ ALTER TABLE whatsapp_messages ADD COLUMN IF NOT EXISTS delivered_at timestamptz;
 ALTER TABLE whatsapp_messages ADD COLUMN IF NOT EXISTS read_at timestamptz;
 ALTER TABLE whatsapp_messages ADD COLUMN IF NOT EXISTS failed_reason text;
 CREATE INDEX IF NOT EXISTS whatsapp_messages_wamid_idx ON whatsapp_messages(wa_message_id);
+
+-- 2026-12-12: publicity groups — one registration link per group (?g=code), registrants tagged with channel_id
+CREATE TABLE IF NOT EXISTS event_channels (id bigserial PRIMARY KEY, event_id bigint NOT NULL, name text NOT NULL, code text NOT NULL, created_by bigint, created_at timestamptz NOT NULL DEFAULT now(), deleted_at timestamptz, UNIQUE(event_id, code));
+ALTER TABLE event_attendees ADD COLUMN IF NOT EXISTS channel_id bigint;

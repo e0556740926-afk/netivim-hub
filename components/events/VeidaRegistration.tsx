@@ -70,7 +70,7 @@ export default function VeidaRegistration({slug,record}:{slug:string;record:Rec}
   if(!validate())return
   setBusy(true)
   try{
-   const r=await uiMutation(`/api/event-registration/${encodeURIComponent(slug)}`,'POST',{version:record.form.version,key,website,invite:params.get('i')||undefined,ref:params.get('ref')||undefined,
+   const r=await uiMutation(`/api/event-registration/${encodeURIComponent(slug)}`,'POST',{version:record.form.version,key,website,invite:params.get('i')||undefined,ref:params.get('ref')||undefined,g:params.get('g')||undefined,
     answers:{name:v.name.trim(),phone:normalizeMobile(v.phone),email:v.email.trim().toLowerCase(),city:v.city.trim(),role_org:v.role_org.trim()},
     guest:withGuest?{name:g.name.trim(),phone:g.phone.trim(),role:g.role.trim()}:null,
     consent:{marketing:consent.marketing,companion_ack:withGuest&&gAck,age_band:null}})

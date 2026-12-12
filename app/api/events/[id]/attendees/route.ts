@@ -10,7 +10,10 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
   if (!(await canTouchEvent(req, parseInt(id))).ok) return NextResponse.json({ error: "אין הרשאה" }, { status: 403 });
   // Companions sit right under their registrant; the inviting coordinator's name rides along.
   const rows = (await hasColumn("event_attendees", "companion_of"))
-    ? await sql`SELECT a.*, u.name AS inviter_name FROM event_attendees a LEFT JOIN users u ON u.id=a.inviter_id
+    ? (await hasColumn("event_attendees", "channel_id"))
+      ? await sql`SELECT a.*, u.name AS inviter_name, ch.name AS channel_name FROM event_attendees a LEFT JOIN users u ON u.id=a.inviter_id LEFT JOIN event_channels ch ON ch.id=a.channel_id
+        WHERE a.event_id=${parseInt(id)} ORDER BY COALESCE(a.companion_of,a.id), a.companion_of NULLS FIRST, a.created_at ASC`
+      : await sql`SELECT a.*, u.name AS inviter_name FROM event_attendees a LEFT JOIN users u ON u.id=a.inviter_id
         WHERE a.event_id=${parseInt(id)} ORDER BY COALESCE(a.companion_of,a.id), a.companion_of NULLS FIRST, a.created_at ASC`
     : await sql`SELECT * FROM event_attendees WHERE event_id=${parseInt(id)} ORDER BY waitlisted ASC, created_at ASC`;
   return NextResponse.json({ attendees: rows });
