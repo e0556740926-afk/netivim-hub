@@ -1153,3 +1153,4 @@ ALTER TABLE event_outreach ADD COLUMN IF NOT EXISTS template text;
 ALTER TABLE event_outreach ADD COLUMN IF NOT EXISTS send_after timestamptz;
 ALTER TABLE event_outreach ADD COLUMN IF NOT EXISTS invitee_id bigint;
 ALTER TABLE event_outreach ADD COLUMN IF NOT EXISTS inviter text;
+ALTER TABLE event_outreach ADD COLUMN IF NOT EXISTS stage text; -- 2026-12-12: companion question after a WhatsApp RSVP

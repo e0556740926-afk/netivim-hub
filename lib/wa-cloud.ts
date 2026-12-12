@@ -43,6 +43,18 @@ export function buttonsPayloadCloud(to: string, body: string, buttons: { id: str
     },
   };
 }
+/** A message with one link button (allowed inside the 24h window). */
+export function ctaUrlPayload(to: string, body: string, label: string, url: string, footer?: string) {
+  return {
+    messaging_product: "whatsapp", recipient_type: "individual", to, type: "interactive",
+    interactive: {
+      type: "cta_url",
+      body: { text: String(body).slice(0, 1024) },
+      ...(footer ? { footer: { text: clip(footer, 60) } } : {}),
+      action: { name: "cta_url", parameters: { display_text: clip(label, 20), url } },
+    },
+  };
+}
 export function imagePayload(to: string, link: string, caption?: string) {
   return { messaging_product: "whatsapp", recipient_type: "individual", to, type: "image", image: { link, ...(caption ? { caption: String(caption).slice(0, 1024) } : {}) } };
 }

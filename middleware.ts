@@ -16,6 +16,7 @@ const PUBLIC_API = [
   "/api/lead-sources/slug", // needed by the public source-distribution link to resolve a slug
   "/api/events/by-slug",   // public event form: GET resolves only public event metadata
   "/api/event-registration", // public registration only; validates the published form server-side
+  "/api/veida-calendar",    // "add to calendar" link of ועידת נתיבים — public event details only
   "/api/veida-board",       // link-only invitee board of ועידת נתיבים — the secret token in the path is checked in the route
   "/api/arrival-channels",  // needed by public lead-capture forms (/j, /s) — read-only, no PII
   "/api/privacy/public",    // organisation details for the privacy notice on public forms — no PII
