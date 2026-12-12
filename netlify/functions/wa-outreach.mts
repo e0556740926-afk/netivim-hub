@@ -11,8 +11,10 @@ import { createHash } from "crypto";
  * "register me" / "no thanks" buttons (typed 1 / 2 always works too — the
  * webhook handles the replies, see lib/whatsapp-bot/outreach.ts).
  *
- * One person per run keeps the unofficial number safe (a burst of 59 once
- * got it disconnected). Not before 10:00 or after 23:00 Israel time, not on
+ * On Green one person per run keeps the unofficial number safe (a burst of 59
+ * once got it disconnected); on the official number up to 12 a run.
+ * A row may name its template (conference_rsvp / veida_reveal_2) and a
+ * send_after time. Not before 10:00 or after 23:00 Israel time, not on
  * Shabbat, and not while the bot is disconnected. Pause = set the rows back
  * to 'pending'.
  *
@@ -88,28 +90,51 @@ async function log(phoneKey: string, body: string, id: string | null, kind: stri
     VALUES (${phoneKey}, ${null}, 'out', ${body.slice(0, 2000)}, ${id}, ${"הזמנה לאירוע"}, 'sent', ${kind})`.catch(() => {});
 }
 
-export default async () => {
-  if (!waConfigured()) return Response.json({ skipped: "no_config" });
-  const { hour, wd } = israelNow();
-  if (wd === 6 || (wd === 5 && hour >= 14) || hour < START_HOUR || hour >= END_HOUR) return Response.json({ skipped: "quiet_hours" });
+/** "הרב דוד ויצמן" → "הרב דוד", "חיים פורוש" → "חיים". */
+function greeting(name: string, firstName: string): string {
+  const w = String(name || "").trim().split(/\s+/).filter(Boolean);
+  if (w[0] === "הרב" && w[1]) return `הרב ${w[1]}`;
+  return String(firstName || "").trim().replace(/^\?$/, "") || w[0] || "";
+}
 
-  try {
-    await sql`UPDATE event_outreach SET status = 'failed', last_error = 'השליחה נקטעה — לא ידוע אם נשלחה', updated_at = now()
-      WHERE status = 'sending' AND updated_at < now() - interval '10 minutes'`;
-  } catch {
-    return Response.json({ skipped: "table not created yet" });
+/** Template sends on the official number (conference invitation / broadcasts / academy invitation). */
+async function sendViaTemplate(row: any, phoneKey: string, ev: any): Promise<{ ok: boolean; notReady?: boolean; error?: string; id?: string; body: string; tpl: string }> {
+  const first = String(row.first_name || "").trim().replace(/^\?$/, "");
+  const tpl = row.template || process.env.WA_OUTREACH_TEMPLATE || "academy_invite";
+  let opts: { params: string[]; headerImage?: string; quickReplies?: string[] };
+  let body: string;
+  if (tpl === "conference_rsvp") {
+    const g = greeting(row.name, first) || "שלום";
+    const inviter = String(row.inviter || "").trim() || "צוות נתיבים";
+    opts = { params: [g, inviter], headerImage: `${APP_URL}/veida/invite.jpg`, quickReplies: ["outreach_yes", "outreach_no"] };
+    body = `[תבנית conference_rsvp] שלום ${g}, ${inviter} מנתיבים הזמין אותך באופן אישי לועידת נתיבים תשפ"ז…\n[אגיע בעזרת השם | לא אוכל להגיע]`;
+  } else if (tpl === "veida_reveal_2") {
+    const g = first || greeting(row.name, first).replace(/^הרב /, "") || "";
+    opts = { params: [g || "חברים"], headerImage: `${APP_URL}/veida/reveal-2.jpg` };
+    body = `[תבנית veida_reveal_2] נתיב שני נחשף ✨ שבוע טוב ${g}…`;
+  } else {
+    opts = { params: [first || "חבר"], headerImage: `${APP_URL}/academy/exposure-day-v2.jpg`, quickReplies: ["outreach_yes", "outreach_no", "outreach_stop"] };
+    body = `[תבנית ${tpl}] ` + caption(first, ev?.date) + "\n[כן, אשמח להשתתף | לא תודה | הסרה מרשימת התפוצה]";
   }
-  const [settings] = await sql`SELECT last_state FROM whatsapp_bot_settings LIMIT 1`;
-  if (!cloudEnabled() && settings?.last_state && settings.last_state !== "authorized") return Response.json({ skipped: `bot ${settings.last_state}` });
+  let r = await sendTemplate(phoneKey, tpl, opts);
+  // 132012 = parameter format mismatch: the approved template has no image header after all.
+  if (!r.ok && Number(r.data?.error?.code) === 132012 && opts.headerImage) {
+    r = await sendTemplate(phoneKey, tpl, { ...opts, headerImage: undefined });
+  }
+  if (!r.ok) {
+    const code = Number(r.data?.error?.code);
+    return { ok: false, notReady: [132001, 132015, 132016, 132000].includes(code), error: `${code || ""} ${r.error || "השליחה נכשלה"}`.trim(), body, tpl };
+  }
+  return { ok: true, id: r.id, body, tpl };
+}
 
-  // Test rows first, then by id. One person per run.
-  const rows = await sql`UPDATE event_outreach SET status = 'sending', updated_at = now()
-    WHERE id IN (SELECT id FROM event_outreach WHERE status = 'queued' ORDER BY is_test DESC, id LIMIT 1 FOR UPDATE SKIP LOCKED)
-    RETURNING *`;
-  const row: any = rows[0];
-  if (!row) return Response.json({ sent: 0 });
+/** Rows that are only an announcement (no buttons): after sending they are closed, so replies go to the regular bot. */
+const BROADCAST_TEMPLATES = new Set(["veida_reveal_2"]);
+/** On the official number several people per run (a burst is fine there); on Green one, to keep that number safe. */
+const PER_RUN_CLOUD = 12;
+
+async function processRow(row: any): Promise<string> {
   const [ev] = await sql`SELECT date FROM events WHERE id = ${row.event_id}`;
-
   const digits = String(row.phone).replace(/\D/g, "");
   const phoneKey = "972" + digits.replace(/^972/, "").replace(/^0/, "");
   const chatId = phoneKey + "@c.us";
@@ -117,34 +142,28 @@ export default async () => {
   const supp = await suppressed(row.phone);
   if (supp === null) {
     await sql`UPDATE event_outreach SET status = 'queued', updated_at = now() WHERE id = ${row.id}`;
-    return Response.json({ skipped: "suppression check failed" });
+    return "suppression_check_failed";
   }
   if (supp) {
     await sql`UPDATE event_outreach SET status = 'declined', last_error = 'הנמען ביקש הסרה — לא נשלח', updated_at = now() WHERE id = ${row.id}`;
-    return Response.json({ skipped: "suppressed" });
+    return "suppressed";
   }
 
-  // Official number: the invitation is the approved marketing template (image
-  // header + quick replies). Its buttons come back as outreach_yes / _no / _stop.
   if (cloudEnabled()) {
-    const first = String(row.first_name || "").trim().replace(/^\?$/, "");
-    const tpl = process.env.WA_OUTREACH_TEMPLATE || "academy_invite";
-    const r = await sendTemplate(phoneKey, tpl, {
-      params: [first || "חבר"],
-      headerImage: `${APP_URL}/academy/exposure-day-v2.jpg`,
-      quickReplies: ["outreach_yes", "outreach_no", "outreach_stop"],
-    });
+    const r = await sendViaTemplate(row, phoneKey, ev);
     if (!r.ok) {
-      // Template missing / not approved yet / paused: keep the row queued and try again later.
-      const code = Number(r.data?.error?.code);
-      const notReady = [132001, 132015, 132016, 132000].includes(code);
-      await sql`UPDATE event_outreach SET status = ${notReady ? "queued" : "failed"}, last_error = ${`${notReady ? "התבנית עדיין לא מאושרת: " : ""}${r.error || "השליחה נכשלה"}`.slice(0, 300)}, updated_at = now() WHERE id = ${row.id}`;
-      console.error("[wa-outreach] template failed", row.id, code, r.error);
-      return Response.json({ failed: notReady ? 0 : 1, waiting_for_template: notReady });
+      await sql`UPDATE event_outreach SET status = ${r.notReady ? "queued" : "failed"}, last_error = ${`${r.notReady ? "התבנית עדיין לא מאושרת: " : ""}${r.error}`.slice(0, 300)}, updated_at = now() WHERE id = ${row.id}`;
+      console.error("[wa-outreach] template failed", row.id, r.tpl, r.error);
+      return r.notReady ? "waiting_for_template" : "failed";
     }
-    await sql`UPDATE event_outreach SET status = 'sent', sent_at = now(), last_error = NULL, updated_at = now() WHERE id = ${row.id}`;
-    await log(phoneKey, `[תבנית ${tpl}] ` + caption(first, ev?.date) + "\n[כן, אשמח להשתתף | לא תודה | הסרה מרשימת התפוצה]", r.id || null, "outreach");
-    return Response.json({ sent: 1, template: tpl });
+    const done = BROADCAST_TEMPLATES.has(r.tpl) ? "broadcast" : "sent";
+    await sql`UPDATE event_outreach SET status = ${done}, sent_at = now(), last_error = NULL, updated_at = now() WHERE id = ${row.id}`;
+    // Conference invitee board: "received a message from the bot" (only over the untouched initial status).
+    if (row.invitee_id && r.tpl === "conference_rsvp") {
+      await sql`UPDATE veida_invitees SET status = 'bot_sent', updated_at = now() WHERE id = ${row.invitee_id} AND (status = 'invited' OR status IS NULL)`.catch(() => {});
+    }
+    await log(phoneKey, r.body, r.id || null, BROADCAST_TEMPLATES.has(r.tpl) ? "broadcast" : "outreach");
+    return "sent";
   }
 
   const text = caption(String(row.first_name || "").trim().replace(/^\?$/, ""), ev?.date);
@@ -152,7 +171,7 @@ export default async () => {
   if (!file.ok) {
     await sql`UPDATE event_outreach SET status = 'failed', last_error = ${file.error || "השליחה נכשלה"}, updated_at = now() WHERE id = ${row.id}`;
     console.error("[wa-outreach] image failed", row.id, file.error);
-    return Response.json({ failed: 1 });
+    return "failed";
   }
   await sql`UPDATE event_outreach SET status = 'sent', sent_at = now(), last_error = NULL, updated_at = now() WHERE id = ${row.id}`;
   await log(phoneKey, "[📎 exposure-day.jpg] " + text, file.id || null, "outreach");
@@ -170,8 +189,42 @@ export default async () => {
     await log(phoneKey, TEXT_FALLBACK, t.id || null, "text");
     if (!t.ok) await sql`UPDATE event_outreach SET last_error = ${"התמונה נשלחה, הכפתורים והטקסט נכשלו: " + (t.error || "")}, updated_at = now() WHERE id = ${row.id}`;
   }
-  console.log("[wa-outreach] sent", row.id, btn.ok ? "buttons" : "text");
-  return Response.json({ sent: 1, buttons: btn.ok });
+  return "sent";
+}
+
+export default async () => {
+  if (!waConfigured()) return Response.json({ skipped: "no_config" });
+  const { hour, wd } = israelNow();
+  // Quiet: Shabbat (Friday from 14:00 until Saturday 18:00) and nights.
+  if ((wd === 6 && hour < 18) || (wd === 5 && hour >= 14) || hour < START_HOUR || hour >= END_HOUR) return Response.json({ skipped: "quiet_hours" });
+
+  try {
+    await sql`UPDATE event_outreach SET status = 'failed', last_error = 'השליחה נקטעה — לא ידוע אם נשלחה', updated_at = now()
+      WHERE status = 'sending' AND updated_at < now() - interval '10 minutes'`;
+  } catch {
+    return Response.json({ skipped: "table not created yet" });
+  }
+  const [settings] = await sql`SELECT last_state FROM whatsapp_bot_settings LIMIT 1`;
+  if (!cloudEnabled() && settings?.last_state && settings.last_state !== "authorized") return Response.json({ skipped: `bot ${settings.last_state}` });
+
+  // Test rows first, then by id; rows with a send time wait for it.
+  const limit = cloudEnabled() ? PER_RUN_CLOUD : 1;
+  const rows = await sql`UPDATE event_outreach SET status = 'sending', updated_at = now()
+    WHERE id IN (SELECT id FROM event_outreach WHERE status = 'queued' AND (send_after IS NULL OR send_after <= now())
+      ORDER BY is_test DESC, id LIMIT ${limit} FOR UPDATE SKIP LOCKED)
+    RETURNING *`;
+  if (!rows.length) return Response.json({ sent: 0 });
+  const out: Record<string, number> = {};
+  for (const row of rows as any[]) {
+    let res = "failed";
+    try { res = await processRow(row); } catch (e) {
+      console.error("[wa-outreach] row", row.id, e instanceof Error ? e.message : e);
+      await sql`UPDATE event_outreach SET status = 'failed', last_error = ${String(e instanceof Error ? e.message : e).slice(0, 300)}, updated_at = now() WHERE id = ${row.id}`.catch(() => {});
+    }
+    out[res] = (out[res] || 0) + 1;
+  }
+  console.log("[wa-outreach]", JSON.stringify(out));
+  return Response.json(out);
 };
 
 export const config: Config = {

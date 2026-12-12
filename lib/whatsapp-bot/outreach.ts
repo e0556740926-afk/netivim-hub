@@ -5,6 +5,9 @@
 import sql from "@/lib/db";
 import { sendWhatsApp } from "@/lib/whatsapp";
 import { sendRegistrationConfirmation, notifyManagersOfRegistration } from "@/lib/event-notify";
+import { sendTemplate } from "@/lib/wa-transport";
+import { cloudEnabled } from "@/lib/wa-cloud";
+import { whenLine } from "@/lib/veida";
 import { regNo } from "@/lib/veida";
 import { parseOutreachReply, greetingName } from "./outreach-parse";
 
@@ -22,7 +25,7 @@ async function tableReady(): Promise<boolean> {
   } catch { return false; }
 }
 
-const NUDGE = "רק כדי לוודא 🙂 לרישום לכנס השב *1*, ואם זה לא רלוונטי השב *2*.";
+const nudge = (veida: boolean) => `רק כדי לוודא 🙂 ${veida ? "לאישור הגעה לוועידה" : "לרישום לכנס"} השב *1*, ואם זה לא רלוונטי השב *2*.`;
 const FORWARDED = "תודה, העברתי את ההודעה לצוות שלנו ויחזרו אליך בהקדם 🙏";
 const DECLINED = "תודה, לא נטריד 🙏";
 
@@ -57,11 +60,22 @@ export async function handleOutreachReply(p: {
     return r;
   };
   const first = greetingName(row.first_name);
+  const veida = row.page_design === "veida";
+  const place = veida ? "בוועידה" : "בכנס";
 
   if (answer === "yes") {
-    if (row.status === "registered") { await reply(`אתה כבר רשום ✓${row.attendee_id ? ` (מספר הרשמה ${regNo(row.attendee_id)})` : ""}\nנתראה בכנס!`); return true; }
+    if (row.status === "registered") { await reply(`אתה כבר רשום ✓${row.attendee_id ? ` (מספר הרשמה ${regNo(row.attendee_id)})` : ""}\nנתראה ${place}!`); return true; }
     if (row.is_test) {
       await sql`UPDATE event_outreach SET status = 'registered', replied_at = now(), updated_at = now() WHERE id = ${row.id}`;
+      // Conference test: show the real confirmation the registrant would get (nothing is registered).
+      if (veida && cloudEnabled()) {
+        const origin = (process.env.NEXTAUTH_URL || "https://netivimportal.org").replace(/\/$/, "");
+        const ev = { id: row.event_id, name: row.event_name, date: row.event_date, time: row.event_time, location: row.event_location };
+        const t = await sendTemplate(p.phoneKey, "veida_registration_confirm", { headerImage: `${origin}/veida/registration-banner.jpg`, params: [first || "שלום", String(row.event_name), whenLine(ev as any) || "—", "בדיקה"] });
+        await p.log("out", t.ok ? "[בדיקה: אישור הרשמה נשלח בתבנית]" : `[בדיקה: אישור הרשמה נכשל ${t.error || ""}]`, OUTREACH_SENDER, "text", { outreachId: Number(row.id) });
+        await reply("✅ (בדיקה) זה האישור שהנרשם מקבל. לא נרשמת באמת, לא נשלחה התראה למנהלים, והסטטוס בדף לא השתנה.");
+        return true;
+      }
       await reply(`✅ (בדיקה) כאן ${first || "הנמען"} נרשם לאירוע ומקבל אישור הרשמה עם מספר. לא נרשמת באמת ולא נשלחה התראה.`);
       return true;
     }
@@ -70,9 +84,10 @@ export async function handleOutreachReply(p: {
       const [res] = await sql`SELECT * FROM register_event_attendee(${row.event_id}, ${name}, ${row.phone}, '', 'whatsapp', null::uuid, null::jsonb, null::jsonb, 0, false)`;
       const attendeeId = Number(res.attendee_id);
       await sql`UPDATE event_outreach SET status = 'registered', attendee_id = ${attendeeId}, replied_at = now(), updated_at = now() WHERE id = ${row.id}`;
+      if (row.invitee_id) await sql`UPDATE veida_invitees SET status = 'registered', attendee_id = COALESCE(attendee_id, ${attendeeId}), updated_at = now() WHERE id = ${row.invitee_id}`.catch(() => {});
       const ev = { id: row.event_id, name: row.event_name, date: row.event_date, time: row.event_time, location: row.event_location, page_design: row.page_design };
       if (res.already_registered) {
-        await reply(`אתה כבר רשום ✓ (מספר הרשמה ${regNo(attendeeId)})\nנתראה בכנס!`);
+        await reply(`אתה כבר רשום ✓ (מספר הרשמה ${regNo(attendeeId)})\nנתראה ${place}!`);
       } else {
         const ok = await sendRegistrationConfirmation({ event: ev, attendeeId, name, phone: row.phone, guest: null, waitlisted: !!res.is_waitlisted, template: "outreach-confirmation" });
         await p.log("out", ok ? "[אישור הרשמה נשלח]" : "[אישור הרשמה נכשל]", OUTREACH_SENDER, "text", { outreachId: Number(row.id), attendeeId });
@@ -90,6 +105,8 @@ export async function handleOutreachReply(p: {
 
   if (answer === "no") {
     if (row.status !== "declined") await sql`UPDATE event_outreach SET status = 'declined', replied_at = now(), updated_at = now() WHERE id = ${row.id}`;
+    // Conference invitee board: "won't come".
+    if (row.invitee_id && !row.is_test) await sql`UPDATE veida_invitees SET status = 'declined', updated_at = now() WHERE id = ${row.invitee_id}`.catch(() => {});
     await reply(DECLINED);
     return true;
   }
@@ -97,7 +114,7 @@ export async function handleOutreachReply(p: {
   // Something else while the invitation is open: one reminder, then hand questions to a person.
   if (!row.nudged_at) {
     await sql`UPDATE event_outreach SET nudged_at = now(), updated_at = now() WHERE id = ${row.id}`;
-    await reply(NUDGE);
+    await reply(nudge(veida));
     return true;
   }
   if (!row.forwarded_at || new Date(row.forwarded_at).getTime() < Date.now() - 6 * 3600e3) {

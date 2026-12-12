@@ -1147,3 +1147,9 @@ CREATE TABLE IF NOT EXISTS wa_diag (
   kind text NOT NULL,
   note text NOT NULL DEFAULT ''
 );
+
+-- 2026-12-12: conference WhatsApp invitations + broadcasts through event_outreach
+ALTER TABLE event_outreach ADD COLUMN IF NOT EXISTS template text;
+ALTER TABLE event_outreach ADD COLUMN IF NOT EXISTS send_after timestamptz;
+ALTER TABLE event_outreach ADD COLUMN IF NOT EXISTS invitee_id bigint;
+ALTER TABLE event_outreach ADD COLUMN IF NOT EXISTS inviter text;

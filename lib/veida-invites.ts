@@ -5,6 +5,7 @@ export const INVITE_OWNERS = ['עידן גרסון', 'אלעזר מיארה', '�
 
 export const INVITE_STATUSES = [
   { key: 'invited', label: 'נשלחה הזמנה ראשונית' },
+  { key: 'bot_sent', label: 'קיבל הודעה מהבוט' },
   { key: 'asked', label: 'התבקש להירשם ואמר שיירשם' },
   { key: 'registered', label: 'נרשם' },
   { key: 'confirmed', label: 'אישר הגעה' },
@@ -21,9 +22,9 @@ export type Invitee = {
   registered: boolean; registeredAt: string | null; registeredAs: string | null; registeredId: number | null; linkedBy: 'phone' | 'name' | null; source: string; createdAt: string
 }
 
-/** A registration on the event page outranks "invited"/"asked"/"reminded"/no status; a manual choice of anything else stands. */
+/** A registration on the event page outranks "invited"/"bot_sent"/"asked"/"reminded"/no status; a manual choice of anything else stands. */
 export function effectiveStatus(stored: InviteStatus | null, registered: boolean): InviteStatus | null {
-  if (registered && (stored === null || stored === 'invited' || stored === 'asked' || stored === 'reminded')) return 'registered'
+  if (registered && (stored === null || stored === 'invited' || stored === 'bot_sent' || stored === 'asked' || stored === 'reminded')) return 'registered'
   return stored
 }
 
