@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { normalizePhoneKey } from "@/lib/whatsapp";
-import { cloudCall, ensureWabaSubscribed, parseCloudWebhook, verifySignature, wabaId } from "@/lib/wa-cloud";
+import { cloudCall, ensureWabaSubscribed, parseCloudStatuses, parseCloudWebhook, verifySignature, wabaId } from "@/lib/wa-cloud";
 import sql from "@/lib/db";
 import { syncTemplates } from "@/lib/wa-templates";
 import { processIncoming } from "@/lib/whatsapp-bot/incoming";
@@ -50,6 +50,17 @@ export async function POST(req: NextRequest) {
       });
     } catch (e) {
       console.error("[wa-cloud] incoming", e instanceof Error ? e.message : e);
+    }
+  }
+  // Delivery / read receipts for what we sent (matched by Meta's message id). Best-effort.
+  for (const st of parseCloudStatuses(body)) {
+    try {
+      const at = st.at || new Date();
+      if (st.status === "delivered") await sql`UPDATE whatsapp_messages SET delivered_at = COALESCE(delivered_at, ${at}) WHERE wa_message_id = ${st.id} AND direction = 'out'`;
+      else if (st.status === "read") await sql`UPDATE whatsapp_messages SET read_at = COALESCE(read_at, ${at}), delivered_at = COALESCE(delivered_at, ${at}) WHERE wa_message_id = ${st.id} AND direction = 'out'`;
+      else if (st.status === "failed") await sql`UPDATE whatsapp_messages SET status = 'failed', failed_reason = ${(st.error || "failed").slice(0, 300)} WHERE wa_message_id = ${st.id} AND direction = 'out'`;
+    } catch (e) {
+      console.error("[wa-cloud] status", e instanceof Error ? e.message : e);
     }
   }
   return NextResponse.json({ ok: true });

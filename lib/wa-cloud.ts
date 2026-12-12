@@ -156,3 +156,18 @@ export function parseCloudWebhook(body: any): CloudIncoming[] {
   }
   return out;
 }
+
+export type CloudStatus = { id: string; status: "sent" | "delivered" | "read" | "failed" | string; at: Date | null; error: string | null };
+/** Flattens a webhook body into the delivery receipts it carries (sent / delivered / read / failed). */
+export function parseCloudStatuses(body: any): CloudStatus[] {
+  const out: CloudStatus[] = [];
+  for (const entry of body?.entry || []) for (const ch of entry?.changes || []) {
+    for (const st of ch?.value?.statuses || []) {
+      if (!st?.id || !st?.status) continue;
+      const ts = Number(st.timestamp);
+      const e = Array.isArray(st.errors) && st.errors[0] ? `${st.errors[0].code || ""} ${st.errors[0].title || st.errors[0].message || ""}`.trim() : null;
+      out.push({ id: String(st.id), status: String(st.status), at: Number.isFinite(ts) && ts > 0 ? new Date(ts * 1000) : null, error: e });
+    }
+  }
+  return out;
+}

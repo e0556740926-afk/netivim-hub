@@ -26,3 +26,27 @@ describe("companion details", () => {
     expect(parseCompanionDetails("0541112233")).toBeNull();
   });
 });
+
+import { parseCloudStatuses } from "@/lib/wa-cloud";
+describe("cloud statuses", () => {
+  it("reads delivered / read / failed receipts", () => {
+    const body = { entry: [{ changes: [{ value: { statuses: [
+      { id: "wamid.A", status: "delivered", timestamp: "1797100000" },
+      { id: "wamid.B", status: "read", timestamp: "1797100100" },
+      { id: "wamid.C", status: "failed", timestamp: "1797100200", errors: [{ code: 131026, title: "Message undeliverable" }] },
+    ] } }] }] };
+    const r = parseCloudStatuses(body);
+    expect(r.map(x => x.status)).toEqual(["delivered", "read", "failed"]);
+    expect(r[2].error).toBe("131026 Message undeliverable");
+    expect(r[0].at?.getTime()).toBe(1797100000 * 1000);
+  });
+});
+
+import { parseOutreachReply } from "../outreach-parse";
+describe("typed RSVP", () => {
+  it("typed button labels count", () => {
+    expect(parseOutreachReply("אגיע בעזרת השם")).toBe("yes");
+    expect(parseOutreachReply("לא אוכל להגיע")).toBe("no");
+    expect(parseOutreachReply("איפה זה???")).toBe("other");
+  });
+});

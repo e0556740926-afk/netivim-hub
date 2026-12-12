@@ -1154,3 +1154,8 @@ ALTER TABLE event_outreach ADD COLUMN IF NOT EXISTS send_after timestamptz;
 ALTER TABLE event_outreach ADD COLUMN IF NOT EXISTS invitee_id bigint;
 ALTER TABLE event_outreach ADD COLUMN IF NOT EXISTS inviter text;
 ALTER TABLE event_outreach ADD COLUMN IF NOT EXISTS stage text; -- 2026-12-12: companion question after a WhatsApp RSVP
+-- 2026-12-12: delivery / read receipts of the official number (Cloud API statuses webhook)
+ALTER TABLE whatsapp_messages ADD COLUMN IF NOT EXISTS delivered_at timestamptz;
+ALTER TABLE whatsapp_messages ADD COLUMN IF NOT EXISTS read_at timestamptz;
+ALTER TABLE whatsapp_messages ADD COLUMN IF NOT EXISTS failed_reason text;
+CREATE INDEX IF NOT EXISTS whatsapp_messages_wamid_idx ON whatsapp_messages(wa_message_id);
