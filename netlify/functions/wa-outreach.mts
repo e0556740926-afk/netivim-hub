@@ -112,6 +112,11 @@ async function sendViaTemplate(row: any, phoneKey: string, ev: any): Promise<{ o
     const g = first || greeting(row.name, first).replace(/^הרב /, "") || "";
     opts = { params: [g || "חברים"], headerImage: `${APP_URL}/veida/reveal-2.jpg` };
     body = `[תבנית veida_reveal_2] נתיב שני נחשף ✨ שבוע טוב ${g}…`;
+  } else if (tpl === "academy_day_invite") {
+    // Styled general invitation to the academy exposure day: {{1}} first name; image header; yes / no quick replies.
+    const g = first || "";
+    opts = { params: [g || "חבר"], headerImage: `${APP_URL}/academy/exposure-day-v2.jpg`, quickReplies: ["outreach_yes", "outreach_no"] };
+    body = `[תבנית academy_day_invite] 🎓 יום החשיפה – אקדמיה משולבת שירות · שלום ${g}…\n[כן, שמרו לי מקום | לא הפעם]`;
   } else if (tpl === "event_invite") {
     // General invitation (no "following our conversation"): {{1}} name, {{2}} event, {{3}} when, {{4}} where; image header; yes / no quick replies.
     const g = first || "";
