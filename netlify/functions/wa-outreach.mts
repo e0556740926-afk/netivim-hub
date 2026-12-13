@@ -112,6 +112,11 @@ async function sendViaTemplate(row: any, phoneKey: string, ev: any): Promise<{ o
     const g = first || greeting(row.name, first).replace(/^הרב /, "") || "";
     opts = { params: [g || "חברים"], headerImage: `${APP_URL}/veida/reveal-2.jpg` };
     body = `[תבנית veida_reveal_2] נתיב שני נחשף ✨ שבוע טוב ${g}…`;
+  } else if (tpl === "event_invite") {
+    // General invitation (no "following our conversation"): {{1}} name, {{2}} event, {{3}} when, {{4}} where; image header; yes / no quick replies.
+    const g = first || "";
+    opts = { params: [g || "חבר", "יום החשיפה לאקדמיה", "יום ה' 17.12 בשעה 11:00", "גוש דן"], headerImage: `${APP_URL}/academy/exposure-day-v2.jpg`, quickReplies: ["outreach_yes", "outreach_no"] };
+    body = `[תבנית event_invite] שלום ${g}, מוזמנים ליום החשיפה לאקדמיה של נתיבים – יום ה' 17.12 בשעה 11:00, גוש דן…\n[כן, רשום אותי | לא הפעם]`;
   } else {
     opts = { params: [first || "חבר"], headerImage: `${APP_URL}/academy/exposure-day-v2.jpg`, quickReplies: ["outreach_yes", "outreach_no", "outreach_stop"] };
     body = `[תבנית ${tpl}] ` + caption(first, ev?.date) + "\n[כן, אשמח להשתתף | לא תודה | הסרה מרשימת התפוצה]";
