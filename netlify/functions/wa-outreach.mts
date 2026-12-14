@@ -25,6 +25,11 @@ const sql = neon(process.env.DATABASE_URL!);
 const APP_URL = (process.env.NEXTAUTH_URL || "https://netivimportal.org").replace(/\/$/, "");
 const START_HOUR = 10;
 const END_HOUR = 23;
+/** Morning reminders may go out from 07:00 (everything else waits for START_HOUR). */
+const EARLY_START_HOUR = 7;
+const EARLY_TEMPLATES = ["academy_day_today"];
+/** Exposure-day venue, one line (template params may not contain line breaks). */
+const ACADEMY_VENUE = "מתחם Ashtrom Port, הירקון 5, מגדלי LYFE, בני ברק – מהלובי במעליות השקופות (ליד דוכן פיצי) לקומה 3, אין צורך לעבור בקבלה. ניווט: https://waze.com/ul/hsv8y87j8f";
 
 async function call(method: string, payload: any, timeoutMs: number): Promise<{ ok: boolean; id?: string; error?: string }> {
   const r = await waCall(sql as any, method, payload, timeoutMs);
@@ -117,6 +122,13 @@ async function sendViaTemplate(row: any, phoneKey: string, ev: any): Promise<{ o
     const g = first || "";
     opts = { params: [g || "חבר"], headerImage: `${APP_URL}/academy/exposure-day-v2.jpg`, quickReplies: ["outreach_yes", "outreach_no"] };
     body = `[תבנית academy_day_invite] 🎓 יום החשיפה – אקדמיה משולבת שירות · שלום ${g}…\n[כן, שמרו לי מקום | לא הפעם]`;
+  } else if (tpl === "academy_day_reminder" || tpl === "academy_day_today") {
+    // Reminders to registrants: {{1}} first name, {{2}} venue; image header; no buttons.
+    const g = first || "";
+    opts = { params: [g || "חבר", ACADEMY_VENUE], headerImage: `${APP_URL}/academy/exposure-day-v2.jpg` };
+    body = tpl === "academy_day_today"
+      ? `[תבנית academy_day_today] ☀️ בוקר טוב ${g} – היום זה קורה! יום החשיפה 11:00–14:00 · ${ACADEMY_VENUE}`
+      : `[תבנית academy_day_reminder] ⏰ תזכורת – יום החשיפה ביום חמישי 17.12, 11:00–14:00 · ${ACADEMY_VENUE}`;
   } else if (tpl === "event_invite") {
     // General invitation (no "following our conversation"): {{1}} name, {{2}} event, {{3}} when, {{4}} where; image header; yes / no quick replies.
     const g = first || "";
@@ -139,7 +151,7 @@ async function sendViaTemplate(row: any, phoneKey: string, ev: any): Promise<{ o
 }
 
 /** Rows that are only an announcement (no buttons): after sending they are closed, so replies go to the regular bot. */
-const BROADCAST_TEMPLATES = new Set(["veida_reveal_2"]);
+const BROADCAST_TEMPLATES = new Set(["veida_reveal_2", "academy_day_reminder", "academy_day_today"]);
 /** On the official number several people per run (a burst is fine there); on Green one, to keep that number safe. */
 const PER_RUN_CLOUD = 12;
 
@@ -206,7 +218,9 @@ export default async () => {
   if (!waConfigured()) return Response.json({ skipped: "no_config" });
   const { hour, wd } = israelNow();
   // Quiet: Shabbat (Friday from 14:00 until Saturday 18:00) and nights.
-  if ((wd === 6 && hour < 18) || (wd === 5 && hour >= 14) || hour < START_HOUR || hour >= END_HOUR) return Response.json({ skipped: "quiet_hours" });
+  if ((wd === 6 && hour < 18) || (wd === 5 && hour >= 14) || hour < EARLY_START_HOUR || hour >= END_HOUR) return Response.json({ skipped: "quiet_hours" });
+  // Between 07:00 and START_HOUR only morning reminders go out.
+  const earlyOnly = hour < START_HOUR;
 
   try {
     await sql`UPDATE event_outreach SET status = 'failed', last_error = 'השליחה נקטעה — לא ידוע אם נשלחה', updated_at = now()
@@ -221,6 +235,7 @@ export default async () => {
   const limit = cloudEnabled() ? PER_RUN_CLOUD : 1;
   const rows = await sql`UPDATE event_outreach SET status = 'sending', updated_at = now()
     WHERE id IN (SELECT id FROM event_outreach WHERE status = 'queued' AND (send_after IS NULL OR send_after <= now())
+      AND (${earlyOnly} = false OR template = ANY(${EARLY_TEMPLATES}))
       ORDER BY is_test DESC, id LIMIT ${limit} FOR UPDATE SKIP LOCKED)
     RETURNING *`;
   if (!rows.length) return Response.json({ sent: 0 });
