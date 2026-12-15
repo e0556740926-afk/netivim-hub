@@ -28,3 +28,21 @@ describe("greetingName", () => {
     expect(greetingName(null)).toBe("");
   });
 });
+
+import { isJoinLinkText, JOIN_PREFILL, OUTREACH_INFO } from "../outreach-parse";
+describe("join link", () => {
+  it("recognizes the prefilled text, also lightly edited", () => {
+    expect(isJoinLinkText(JOIN_PREFILL)).toBe(true);
+    expect(isJoinLinkText("היי אשמח לשמוע על יום החשיפה")).toBe(true);
+    expect(isJoinLinkText("הרשמה ליום חשיפה")).toBe(true);
+  });
+  it("ignores other messages", () => {
+    expect(isJoinLinkText("שלום")).toBe(false);
+    expect(isJoinLinkText("מתי יום החשיפה?")).toBe(false);
+    expect(isJoinLinkText("")).toBe(false);
+  });
+  it("more-details button / text", () => {
+    expect(parseOutreachReply("", OUTREACH_INFO)).toBe("info");
+    expect(parseOutreachReply("פרטים נוספים")).toBe("info");
+  });
+});

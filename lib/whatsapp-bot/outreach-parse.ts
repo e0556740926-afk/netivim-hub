@@ -7,8 +7,21 @@ import { normalize } from "./parse";
 
 export const OUTREACH_YES = "outreach_yes";
 export const OUTREACH_NO = "outreach_no";
+export const OUTREACH_INFO = "outreach_info";
 
-export type OutreachAnswer = "yes" | "no" | "other";
+export type OutreachAnswer = "yes" | "no" | "info" | "other";
+
+/**
+ * The public "join" link (wa.me/...?text=JOIN_PREFILL) for the academy exposure day.
+ * Anyone who opens it lands in the bot with this text already typed.
+ */
+export const JOIN_PREFILL = "היי, אשמח לשמוע על יום החשיפה לאקדמיה 🎓";
+/** True for the join link's prefilled text (also when lightly edited before sending). */
+export function isJoinLinkText(text: string | null | undefined): boolean {
+  const t = normalize(text || "").replace(/[.!,?׳"'🎓]+/gu, " ").replace(/\s+/g, " ").trim();
+  return t.length <= 80 && /יום ה?חשיפה/.test(t) && /(אשמח|לשמוע|הרשמה|להירשם|פרטים|מעוניין)/.test(t);
+}
+const INFO = new Set(["פרטים", "פרטים נוספים", "עוד פרטים", "מידע", "מידע נוסף"]);
 
 const YES = new Set(["אגיע", "אגיע בעזרת השם", "אגיע בעזרת ה", "אגיע בעזה", "אגיע בעזהי", "אני אגיע", "מגיע", "אני מגיע", "נגיע","1", "כן", "כן כן", "אישור", "מאשר", "מאשרת", "מאושר", "רשמו אותי", "תרשמו אותי", "תרשום אותי", "רשום אותי", "רשמי אותי", "כן תודה", "בטח", "אשמח", "כן אשמח", "yes", "ok", "אוקיי", "אוקי"]);
 const NO = new Set(["לא אוכל להגיע", "לא אוכל", "לא אגיע", "לא מגיע", "לא נוכל להגיע", "לצערי לא אוכל להגיע", "2", "לא", "לא תודה", "לא רלוונטי", "לא מעוניין", "לא מעונין", "לא מתאים", "no", "לא כרגע"]);
@@ -17,10 +30,12 @@ const NO = new Set(["לא אוכל להגיע", "לא אוכל", "לא אגיע"
 export function parseOutreachReply(text: string | null | undefined, buttonId?: string | null): OutreachAnswer {
   if (buttonId === OUTREACH_YES) return "yes";
   if (buttonId === OUTREACH_NO) return "no";
+  if (buttonId === OUTREACH_INFO) return "info";
   const t = normalize(text || "").replace(/[.!,?׳"']+/g, "").replace(/\s+/g, " ").trim().toLowerCase();
   if (!t) return "other";
   if (YES.has(t)) return "yes";
   if (NO.has(t)) return "no";
+  if (INFO.has(t)) return "info";
   return "other";
 }
 

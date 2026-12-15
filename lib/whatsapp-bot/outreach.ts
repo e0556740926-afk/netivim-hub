@@ -6,11 +6,11 @@ import sql from "@/lib/db";
 import { sendWhatsApp } from "@/lib/whatsapp";
 import { sendRegistrationConfirmation, notifyManagersOfRegistration } from "@/lib/event-notify";
 import { sendTemplate } from "@/lib/wa-transport";
-import { cloudEnabled, cloudSend, cloudTo, ctaUrlPayload, buttonsPayloadCloud } from "@/lib/wa-cloud";
+import { cloudEnabled, cloudSend, cloudTo, ctaUrlPayload, buttonsPayloadCloud, imagePayload } from "@/lib/wa-cloud";
 import { COMPANION_NO, COMPANION_YES, parseCompanionAnswer, parseCompanionDetails } from "./companion-parse";
 import { whenLine } from "@/lib/veida";
 import { regNo } from "@/lib/veida";
-import { parseOutreachReply, greetingName } from "./outreach-parse";
+import { parseOutreachReply, greetingName, OUTREACH_YES, OUTREACH_NO, OUTREACH_INFO } from "./outreach-parse";
 
 export const OUTREACH_SENDER = "הזמנה לאירוע";
 
@@ -32,6 +32,76 @@ const DECLINED = "תודה, לא נטריד 🙏";
 
 const ORIGIN = () => (process.env.NEXTAUTH_URL || "https://netivimportal.org").replace(/\/$/, "");
 const COMPANION_ASK = "מעולה! שלחו בהודעה אחת את פרטי המלווה:\n*שם מלא, תפקיד, טלפון*\n\nלמשל: ישראל ישראלי, רכז נוער, 050-1234567";
+
+// ── Public join link for the academy exposure day ─────────────────────
+/** The event the join link registers to (the academy exposure day). */
+const JOIN_EVENT_ID = Number(process.env.WA_JOIN_EVENT_ID || 2);
+const JOIN_SOURCE = "קישור לבוט (הרשמה עצמית)";
+const JOIN_WHEN = "יום חמישי, ז׳ בטבת (17.12), 11:00–14:00";
+const JOIN_VENUE = "מתחם Ashtrom Port, הירקון 5, מגדלי LYFE, בני ברק\nמהלובי עולים במעליות השקופות (ליד דוכן פיצי) לקומה 3 – אין צורך לעבור בקבלה";
+const JOIN_WAZE = "https://waze.com/ul/hsv8y87j8f";
+const JOIN_DETAILS = `🎓 *יום החשיפה – אקדמיה משולבת שירות*
+
+📅 ${JOIN_WHEN}
+📍 ${JOIN_VENUE}
+🚗 ניווט: ${JOIN_WAZE}
+
+נציגים של כל ששת המסלולים של אקדמיה משולבת שירות יהיו שם, עם תשובות לכל השאלות – ואפשר לשבת איתם אישית.
+ההשתתפות בהרשמה מראש.`;
+
+function firstToken(name: string | null): string {
+  const w = String(name || "").trim().split(/\s+/)[0] || "";
+  return /^[\p{L}'׳-]{2,}$/u.test(w) ? w : "";
+}
+
+async function sendJoinButtons(phoneKey: string, body: string, buttons: { id: string; label: string }[], rowId: number, log: Log, fallback: string) {
+  const to = cloudEnabled() ? cloudTo(phoneKey) : null;
+  const b = to ? await cloudSend(buttonsPayloadCloud(to, body, buttons)) : { ok: false };
+  if (!b.ok) await sendWhatsApp(phoneKey, `${body}\n\n${fallback}`);
+  await log("out", `${body} [${buttons.map(x => x.label).join(" | ")}]`, OUTREACH_SENDER, "button", { outreachId: rowId });
+}
+
+/**
+ * Someone opened the public join link (the prefilled text arrived). Opens an
+ * invitation row for them (or reuses the one they have) and asks: register me
+ * / more details. The buttons are then handled by handleOutreachReply.
+ * Returns true when handled.
+ */
+export async function handleJoinLink(p: { phoneKey: string; text: string; isStaff: boolean; senderName: string | null; log: Log }): Promise<boolean> {
+  if (!(await tableReady())) return false;
+  const tail = p.phoneKey.slice(-9);
+  const phone = "0" + tail;
+  const name = (p.senderName || "").trim().slice(0, 120);
+  const first = firstToken(name);
+  const [row] = await sql`INSERT INTO event_outreach (event_id, name, first_name, phone, phone_tail, source, status, is_test, template, sent_at)
+    VALUES (${JOIN_EVENT_ID}, ${name || null}, ${first}, ${phone}, ${tail}, ${JOIN_SOURCE}, 'sent', ${p.isStaff}, 'join_link', now())
+    ON CONFLICT (event_id, phone_tail) DO UPDATE SET
+      status = CASE WHEN event_outreach.status = 'registered' THEN 'registered' ELSE 'sent' END,
+      sent_at = COALESCE(event_outreach.sent_at, now()), nudged_at = NULL, last_error = NULL,
+      name = COALESCE(NULLIF(event_outreach.name, ''), EXCLUDED.name),
+      first_name = COALESCE(NULLIF(event_outreach.first_name, ''), EXCLUDED.first_name),
+      updated_at = now()
+    RETURNING *`;
+  if (!row) return false;
+  await p.log("in", p.text, name || "פונה מהקישור", "text", { outreachId: Number(row.id), eventId: JOIN_EVENT_ID, joinLink: true });
+  if (row.status === "registered") {
+    const t = `אתה כבר רשום ליום החשיפה ✓${row.attendee_id ? ` (מספר הרשמה ${regNo(row.attendee_id)})` : ""}\n📅 ${JOIN_WHEN}\nנתראה!`;
+    await sendWhatsApp(p.phoneKey, t);
+    await p.log("out", t, OUTREACH_SENDER, "text", { outreachId: Number(row.id) });
+    return true;
+  }
+  const g = greetingName(row.first_name);
+  const to = cloudEnabled() ? cloudTo(p.phoneKey) : null;
+  if (to) {
+    const img = await cloudSend(imagePayload(to, `${ORIGIN()}/academy/exposure-day-v2.jpg`));
+    await p.log("out", img.ok ? "[📎 exposure-day-v2.jpg]" : `[תמונה נכשלה: ${img.error || ""}]`, OUTREACH_SENDER, "image", { outreachId: Number(row.id) });
+  }
+  await sendJoinButtons(p.phoneKey,
+    `שלום${g ? " " + g : ""}! 👋\nכיף שפנית 🎓\n*יום החשיפה – אקדמיה משולבת שירות*\n📅 ${JOIN_WHEN} · בני ברק\n\nמה תרצה?`,
+    [{ id: OUTREACH_YES, label: "✅ לרשום אותי" }, { id: OUTREACH_INFO, label: "ℹ️ פרטים נוספים" }],
+    Number(row.id), p.log, "השב *1* לרישום, או כתוב *פרטים* לפרטים נוספים.");
+  return true;
+}
 
 /**
  * Conference only, right after a WhatsApp "I'll come" (the 24h window is open,
@@ -125,6 +195,22 @@ export async function handleOutreachReply(p: {
   if (row.stage === "ask_companion" || row.stage === "await_companion") {
     const replyC = async (text: string) => { const r = await sendWhatsApp(p.phoneKey, text); await p.log("out", text, OUTREACH_SENDER, "text", { outreachId: Number(row.id) }); return r; };
     if (await handleCompanionStage(row, p, replyC)) return true;
+  }
+  if (answer === "info") {
+    await p.log("in", p.text || `[${p.buttonId}]`, row.name || p.senderName || "נמען", p.buttonId ? "button" : "text", { outreachId: Number(row.id), eventId: Number(row.event_id) });
+    if (Number(row.event_id) !== JOIN_EVENT_ID) {
+      const t = `📅 ${row.event_name}${row.event_location ? `\n📍 ${row.event_location}` : ""}`;
+      await sendWhatsApp(p.phoneKey, t); await p.log("out", t, OUTREACH_SENDER, "text", { outreachId: Number(row.id) });
+      return true;
+    }
+    await sendWhatsApp(p.phoneKey, JOIN_DETAILS);
+    await p.log("out", JOIN_DETAILS, OUTREACH_SENDER, "text", { outreachId: Number(row.id) });
+    if (row.status === "registered") return true;
+    if (row.status !== "sent") await sql`UPDATE event_outreach SET status = 'sent', updated_at = now() WHERE id = ${row.id}`;
+    await sendJoinButtons(p.phoneKey, "לרשום אותך? 🙂",
+      [{ id: OUTREACH_YES, label: "✅ כן, לרשום אותי" }, { id: OUTREACH_NO, label: "לא הפעם" }],
+      Number(row.id), p.log, "השב *1* לרישום, או *2* אם לא.");
+    return true;
   }
   // After they answered, only a repeated yes/no is ours; anything else goes to the event bot / staff bot.
   if (row.status !== "sent" && answer === "other") return false;
