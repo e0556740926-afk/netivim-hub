@@ -4,6 +4,8 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { createHash, createHmac, timingSafeEqual } from 'crypto'
 import sql from '@/lib/db'
 import { hasColumn } from '@/lib/schema'
+import { notifyManagersOfRegistration, sendRegistrationConfirmation } from '@/lib/event-notify'
+import { regNo } from '@/lib/veida'
 import { BOARD_CODE_REQUIRED, BoardError, INVITE_OWNERS, cleanMobile, nameMatch, effectiveStatus, mapOwner, matchPhones, matchRegistrants, planContactSync, validBoardToken, type Invitee, type InviteStatus } from '@/lib/veida-invites'
 
 export const codeHash = (token: string, code: string) => createHash('sha256').update(`${token}:${code.trim()}`).digest('hex')
@@ -153,6 +155,47 @@ export async function fillPhones(eventId: number) {
   const matches = matchPhones(inv as any[], [...(contacts as any[]), ...(regs as any[])])
   for (const m of matches) await sql`UPDATE veida_invitees SET phone = ${m.phone}, updated_at = now() WHERE id = ${m.id} AND phone = ''`
   return matches.length
+}
+
+export type BoardRegistration = { result: 'registered' | 'already' | 'no-phone' | 'failed'; regNo?: string }
+
+/**
+ * The status was set to "נרשם" on the board: registers the person to the event for real
+ * (as if they filled the form) — WhatsApp confirmation to them, a note to the admins,
+ * the row linked to the registration. Someone already registered is only linked.
+ * Best-effort: never throws, the status itself is saved either way.
+ */
+export async function registerInvitee(eventId: number, inviteeId: number): Promise<BoardRegistration> {
+  try {
+    const [inv] = await sql`SELECT id, name, role, phone, owner FROM veida_invitees WHERE id = ${inviteeId} AND event_id = ${eventId} AND deleted_at IS NULL`
+    if (!inv) return { result: 'failed' }
+    const phone = cleanMobile(inv.phone)
+    if (!phone) return { result: 'no-phone' }
+    const tail = phone.slice(-9)
+    const linkCols = await hasColumn('veida_invitees', 'attendee_id')
+    const link = async (attendeeId: number) => { if (linkCols) await sql`UPDATE veida_invitees SET attendee_id = ${attendeeId}, updated_at = now() WHERE id = ${inviteeId}`.catch(() => null) }
+    const [att] = await sql`SELECT id FROM event_attendees WHERE event_id = ${eventId} AND companion_of IS NULL AND declined_at IS NULL
+      AND right(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g'), 9) = ${tail} ORDER BY id LIMIT 1`
+    if (att) { await link(Number(att.id)); return { result: 'already', regNo: regNo(att.id) } }
+
+    const [ev] = await sql`SELECT id, name, date, time, location, page_design FROM events WHERE id = ${eventId}`
+    if (!ev) return { result: 'failed' }
+    const name = String(inv.name || '').trim()
+    const [res] = await sql`SELECT * FROM register_event_attendee(${eventId}, ${name}, ${phone}, '', 'manual', null::uuid, null::jsonb, null::jsonb, 0, false)`
+    const attendeeId = Number(res.attendee_id)
+    await link(attendeeId)
+    if (res.already_registered) return { result: 'already', regNo: regNo(attendeeId) }
+    const role = String(inv.role || '').trim()
+    if (role) await sql`UPDATE event_attendees SET registration_answers = COALESCE(registration_answers, '{}'::jsonb) || ${JSON.stringify({ role_org: role, via: 'board' })}::jsonb WHERE id = ${attendeeId}`.catch(() => null)
+    await sendRegistrationConfirmation({ event: ev as any, attendeeId, name, phone, guest: null, waitlisted: !!res.is_waitlisted, template: 'board-confirmation' })
+    const owner = String(inv.owner || '').trim()
+    const note = [role, 'סומן "נרשם" בלוח המוזמנים', owner ? `הזמין: ${owner}` : ''].filter(Boolean).join(' · ')
+    await notifyManagersOfRegistration({ event: ev as any, attendeeId, answers: { name: `${name} (${note})` }, guest: null })
+    return { result: 'registered', regNo: regNo(attendeeId) }
+  } catch (e) {
+    console.error('[veida-board] register', e instanceof Error ? e.message : e)
+    return { result: 'failed' }
+  }
 }
 
 export function boardFailure(e: unknown) {

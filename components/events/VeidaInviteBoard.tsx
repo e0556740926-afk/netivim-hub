@@ -7,7 +7,7 @@ import '@fontsource/assistant/600.css'
 import '@fontsource/assistant/800.css'
 import './veida-board.css'
 import { uiMutation, uiRequest } from '@/lib/ui-request'
-import { hebrewDate, isoDate, shortDate, weekday } from '@/lib/veida'
+import { hebrewDate, isoDate, shortDate, veidaInviteMessage, weekday } from '@/lib/veida'
 import { BOARD_CODE_REQUIRED, INVITE_OWNERS, INVITE_STATUSES, STATUS_LABEL, cleanMobile, type Invitee, type InviteStatus } from '@/lib/veida-invites'
 
 type Outside = { attendeeId: number; name: string; phone: string; role: string; at: string; suggestions: { id: number; name: string; role: string; owner: string }[] }
@@ -18,6 +18,16 @@ const EMPTY: Filters = { q: '', owner: '', status: '', phone: '', sort: 'name' }
 const NO_OWNER = '__none'
 const norm = (s: string) => s.replace(/[^֐-׿a-z0-9 ]/gi, '').replace(/\s+/g, ' ').trim().toLowerCase()
 const prettyPhone = (p: string) => (p.length === 10 ? `${p.slice(0, 3)}-${p.slice(3)}` : p)
+type Registration = { result: 'registered' | 'already' | 'no-phone' | 'failed'; regNo?: string } | null | undefined
+/** What happened when the status became "נרשם" (the server registers them for real). */
+function registrationNote(r: Registration, name: string): { text: string; err?: boolean } | null {
+  if (!r) return null
+  if (r.result === 'registered') return { text: `${name} נרשם/ה לוועידה ✓ (מספר ${r.regNo}) · נשלח אישור בוואטסאפ` }
+  if (r.result === 'already') return { text: `${name} כבר רשום/ה לוועידה (מספר ${r.regNo})` }
+  if (r.result === 'no-phone') return { text: `סומן "נרשם", אבל אין טלפון – ${name} לא נרשם/ה במערכת. הוסיפו מספר נייד והוא יירשם.`, err: true }
+  return { text: `ההרשמה של ${name} במערכת לא הצליחה. נסו שוב בעוד רגע.`, err: true }
+}
+const inviteHref = (i: Invitee) => `https://wa.me/972${i.phone.slice(1)}?text=${encodeURIComponent(veidaInviteMessage({ name: i.name, owner: i.owner }))}`
 
 function Mark() {
   return <svg className="vb-mark" viewBox="60 50 890 490" aria-hidden="true">
@@ -87,7 +97,11 @@ export default function VeidaInviteBoard({ token }: { token: string }) {
   async function patch(id: number, fields: Partial<Record<string, string>>) {
     const before = data
     setData(d => d && { ...d, invitees: d.invitees.map(i => i.id === id ? { ...i, ...fields, ...(fields.phone !== undefined ? { phone: cleanMobile(fields.phone) || i.phone } : {}) } as Invitee : i) })
-    try { await uiMutation(api, 'PATCH', { id, ...fields }); load() }
+    try {
+      const r = await uiMutation<{ registration?: Registration }>(api, 'PATCH', { id, ...fields }); load()
+      const note = registrationNote(r?.registration, before?.invitees.find(i => i.id === id)?.name || '')
+      if (note) say(note.text, { err: note.err })
+    }
     catch (e) { setData(before); say(e instanceof Error ? e.message : 'השמירה נכשלה', { err: true }); throw e }
   }
   async function remove(i: Invitee) {
@@ -218,7 +232,7 @@ export default function VeidaInviteBoard({ token }: { token: string }) {
             <div className="vb-cell vb-c-role" role="cell"><TextCell label={`תפקיד של ${i.name}`} value={i.role} placeholder="תפקיד" missing onSave={v => patch(i.id, { role: v })} /></div>
             <div className="vb-cell vb-phone" role="cell">
               <TextCell label={`טלפון של ${i.name}`} type="tel" value={i.phone ? prettyPhone(i.phone) : ''} placeholder="הוספת טלפון" missing onSave={v => patch(i.id, { phone: v })} />
-              {i.phone && <><a className="vb-ico" href={`tel:${i.phone}`} aria-label={`חיוג ל${i.name}`}>{Icon.call}</a><a className="vb-ico" href={`https://wa.me/972${i.phone.slice(1)}`} target="_blank" rel="noreferrer" aria-label={`וואטסאפ ל${i.name}`}>{Icon.wa}</a></>}
+              {i.phone && <><a className="vb-ico" href={`tel:${i.phone}`} aria-label={`חיוג ל${i.name}`}>{Icon.call}</a><a className="vb-ico" href={inviteHref(i)} target="_blank" rel="noreferrer" title="שליחת הזמנה להרשמה דרך הבוט" aria-label={`שליחת הזמנה בוואטסאפ ל${i.name}`}>{Icon.wa}</a></>}
             </div>
             <div className="vb-cell" role="cell"><select aria-label={`אחראי על ${i.name}`} value={i.owner} className={i.owner ? '' : 'vb-missing'} onChange={e => patch(i.id, { owner: e.target.value }).catch(() => { })}>
               {!i.owner && <option value="">בחירת אחראי</option>}{INVITE_OWNERS.map(o => <option key={o}>{o}</option>)}</select></div>
@@ -241,7 +255,7 @@ export default function VeidaInviteBoard({ token }: { token: string }) {
       </>}
     </div>
 
-    {adding && <AddSheet initial={adding} onClose={() => setAdding(null)} onSave={async v => { await uiMutation(api, 'POST', v); setAdding(null); await load(); say(`${v.name} נוסף/ה לרשימה`) }} />}
+    {adding && <AddSheet initial={adding} onClose={() => setAdding(null)} onSave={async v => { const r = await uiMutation<{ registration?: Registration }>(api, 'POST', v); setAdding(null); await load(); const note = registrationNote(r?.registration, v.name); say(note?.text || `${v.name} נוסף/ה לרשימה`, { err: note?.err }) }} />}
     {toast && <div className={`vb-toast${toast.err ? ' err' : ''}`} role="status">{toast.text}{toast.undo && <button onClick={toast.undo}>ביטול</button>}</div>}
   </div>
 }

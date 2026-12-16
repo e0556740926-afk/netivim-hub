@@ -11,8 +11,8 @@ import { getBotSettings, supportPhone } from "@/lib/whatsapp-bot/settings";
 import { renderAsText } from "@/lib/whatsapp-bot/render";
 import { EVENT_BOT_SENDER, findEventGuest, handleEventMessage } from "@/lib/whatsapp-bot/event-bot";
 import { stopPhone } from "@/lib/privacy";
-import { handleOutreachReply, handleJoinLink } from "@/lib/whatsapp-bot/outreach";
-import { isJoinLinkText } from "@/lib/whatsapp-bot/outreach-parse";
+import { handleOutreachReply, handleJoinLink, handleVeidaJoin } from "@/lib/whatsapp-bot/outreach";
+import { isJoinLinkText, isVeidaJoinText } from "@/lib/whatsapp-bot/outreach-parse";
 
 /** "הסר" / "stop" — an opt-out, from anyone who isn't staff, handled before anything else. */
 const STOP_RE = /^\s*(הסר|הסירו|הסרה|להסיר|הסר אותי|הסרה מרשימת התפוצה|stop|unsubscribe)\s*[.!]?\s*$/i;
@@ -46,6 +46,15 @@ export async function processIncoming(p: {
     }
 
     const user = await findUserByPhone(phoneKey);
+
+    // The conference bot link (sent from the invitee board): recognised by phone, asked alone / with companion.
+    if (input?.text && !input.buttonId && isVeidaJoinText(input.text)) {
+      const handled = await handleVeidaJoin({
+        phoneKey, text: input.text, senderName: senderName || null,
+        log: (dir, text, sender, kind = "text", meta = null) => logMessage(phoneKey, dir, text, dir === "in" ? waMessageId || null : null, sender, "bot", kind, meta),
+      }).catch(e => { console.error("[wa-webhook] veida join", e instanceof Error ? e.message : e); return false; });
+      if (handled) return;
+    }
 
     // The public join link (prefilled text) for the academy exposure day: register / more details.
     if (input?.text && !input.buttonId && isJoinLinkText(input.text)) {

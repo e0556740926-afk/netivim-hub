@@ -9,7 +9,7 @@ import { sendTemplate } from "@/lib/wa-transport";
 import { cloudEnabled, cloudSend, cloudTo, ctaUrlPayload, buttonsPayloadCloud, imagePayload } from "@/lib/wa-cloud";
 import { COMPANION_NO, COMPANION_YES, parseCompanionAnswer, parseCompanionDetails } from "./companion-parse";
 import { whenLine } from "@/lib/veida";
-import { regNo } from "@/lib/veida";
+import { regNo, VEIDA_WHEN_SHORT } from "@/lib/veida";
 import { parseOutreachReply, greetingName, OUTREACH_YES, OUTREACH_NO, OUTREACH_INFO } from "./outreach-parse";
 
 export const OUTREACH_SENDER = "הזמנה לאירוע";
@@ -112,17 +112,23 @@ async function afterVeidaRsvp(rowId: number, phoneKey: string, log: Log) {
   if (!cloudEnabled()) return;
   const to = cloudTo(phoneKey);
   if (!to) return;
-  const cal = await cloudSend(ctaUrlPayload(to, "📅 שמרו את התאריך ביומן – יום שלישי, י״ט בטבת (29.12), אולם צהלה, רמת השרון.", "הוספה ליומן", `${ORIGIN()}/api/veida-calendar`));
-  await log("out", cal.ok ? "📅 שמרו את התאריך ביומן [הוספה ליומן]" : `[כפתור יומן נכשל: ${cal.error || ""}]`, OUTREACH_SENDER, "button", { outreachId: rowId });
-  if (!cal.ok) {
-    const t = await sendWhatsApp(phoneKey, `📅 להוספה ליומן: ${ORIGIN()}/api/veida-calendar`);
-    await log("out", "📅 להוספה ליומן (קישור)", OUTREACH_SENDER, "text", { outreachId: rowId, ok: !!t.ok });
-  }
+  await sendVeidaCalendar(rowId, phoneKey, log);
   const q = "תגיע עם מלווה? 🙂";
   const b = await cloudSend(buttonsPayloadCloud(to, q, [{ id: COMPANION_YES, label: "כן, עם מלווה" }, { id: COMPANION_NO, label: "רק אני" }]));
   if (!b.ok) await sendWhatsApp(phoneKey, `${q}\nהשב *1* אם תגיע עם מלווה, או *2* אם רק אתה.`);
   await log("out", q + " [כן, עם מלווה | רק אני]", OUTREACH_SENDER, "button", { outreachId: rowId });
   await sql`UPDATE event_outreach SET stage = 'ask_companion', updated_at = now() WHERE id = ${rowId}`;
+}
+
+/** "Add to calendar" for the conference: a link button on the official number, a plain link otherwise. */
+async function sendVeidaCalendar(rowId: number, phoneKey: string, log: Log) {
+  const to = cloudEnabled() ? cloudTo(phoneKey) : null;
+  const cal = to ? await cloudSend(ctaUrlPayload(to, "📅 שמרו את התאריך ביומן – יום שלישי, י״ט בטבת (29.12), אולם צהלה, רמת השרון.", "הוספה ליומן", `${ORIGIN()}/api/veida-calendar`)) : { ok: false as const, error: "" };
+  if (to) await log("out", cal.ok ? "📅 שמרו את התאריך ביומן [הוספה ליומן]" : `[כפתור יומן נכשל: ${(cal as any).error || ""}]`, OUTREACH_SENDER, "button", { outreachId: rowId });
+  if (!cal.ok) {
+    const t = await sendWhatsApp(phoneKey, `📅 להוספה ליומן: ${ORIGIN()}/api/veida-calendar`);
+    await log("out", "📅 להוספה ליומן (קישור)", OUTREACH_SENDER, "text", { outreachId: rowId, ok: !!t.ok });
+  }
 }
 
 /** The companion part of the conversation. Returns true when the message was handled here. */
@@ -174,6 +180,135 @@ async function handleCompanionStage(row: any, p: { phoneKey: string; text: strin
   return false;
 }
 
+// ── Conference: bot link from the invitee board ──────────────────────
+const VEIDA_EVENT_ID = Number(process.env.WA_VEIDA_EVENT_ID || 1);
+const VEIDA_JOIN_SOURCE = "קישור לבוט מלוח המוזמנים";
+
+/**
+ * Someone sent the conference bot link's text (veidaInviteMessage on the board).
+ * The phone is looked up in the invitee list: a known invitee is greeted by
+ * name and role and asked "alone or with a companion?" — the answer registers
+ * them (see stage join_companion). A number not on the list gets the
+ * registration page link. Returns true when handled.
+ */
+export async function handleVeidaJoin(p: { phoneKey: string; text: string; senderName: string | null; log: Log }): Promise<boolean> {
+  if (!(await tableReady())) return false;
+  const tail = p.phoneKey.slice(-9);
+  const reply = async (t: string, meta: any = null) => { const r = await sendWhatsApp(p.phoneKey, t); await p.log("out", t, OUTREACH_SENDER, "text", meta); return r; };
+  const [inv] = await sql`SELECT id, name, role, owner FROM veida_invitees
+    WHERE event_id = ${VEIDA_EVENT_ID} AND deleted_at IS NULL AND right(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g'), 9) = ${tail}
+    ORDER BY id LIMIT 1`;
+  const [att] = await sql`SELECT id FROM event_attendees WHERE event_id = ${VEIDA_EVENT_ID} AND companion_of IS NULL AND declined_at IS NULL
+    AND right(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g'), 9) = ${tail} ORDER BY id LIMIT 1`;
+
+  if (!inv) {
+    await p.log("in", p.text, p.senderName || "פונה מהקישור", "text", { eventId: VEIDA_EVENT_ID, veidaJoin: true });
+    if (att) { await reply(`אתה כבר רשום לוועידת נתיבים ✓ (מספר הרשמה ${regNo(att.id)})\n📅 ${VEIDA_WHEN_SHORT}\nנתראה!`); return true; }
+    const [ev] = await sql`SELECT slug FROM events WHERE id = ${VEIDA_EVENT_ID}`;
+    await reply(`שלום! 👋\nלא מצאתי את המספר הזה ברשימת המוזמנים לוועידת נתיבים.\nאפשר להירשם כאן בפחות מדקה:\n${ORIGIN()}/register/${ev?.slug || "event-" + VEIDA_EVENT_ID}`);
+    return true;
+  }
+
+  const name = String(inv.name || "").trim() || p.senderName || "";
+  const first = firstToken(name);
+  const registered = !!att;
+  const [row] = await sql`INSERT INTO event_outreach (event_id, name, first_name, phone, phone_tail, source, status, is_test, template, sent_at, invitee_id, inviter, stage, attendee_id)
+    VALUES (${VEIDA_EVENT_ID}, ${name}, ${first}, ${"0" + tail}, ${tail}, ${VEIDA_JOIN_SOURCE}, ${registered ? "registered" : "sent"}, false, 'veida_join', now(),
+      ${Number(inv.id)}, ${inv.owner || null}, ${registered ? "done" : "join_companion"}, ${registered ? Number(att.id) : null})
+    ON CONFLICT (event_id, phone_tail) DO UPDATE SET
+      status = EXCLUDED.status,
+      stage = CASE WHEN EXCLUDED.status = 'registered' THEN COALESCE(event_outreach.stage, 'done') ELSE 'join_companion' END,
+      attendee_id = EXCLUDED.attendee_id, invitee_id = EXCLUDED.invitee_id,
+      inviter = COALESCE(EXCLUDED.inviter, event_outreach.inviter),
+      name = EXCLUDED.name, first_name = EXCLUDED.first_name, is_test = false,
+      sent_at = now(), nudged_at = NULL, forwarded_at = NULL, last_error = NULL, updated_at = now()
+    RETURNING *`;
+  if (!row) return false;
+  const meta = { outreachId: Number(row.id), eventId: VEIDA_EVENT_ID, veidaJoin: true };
+  await p.log("in", p.text, name || "מוזמן", "text", meta);
+
+  if (registered) {
+    await sql`UPDATE veida_invitees SET status = 'registered', attendee_id = COALESCE(attendee_id, ${Number(att.id)}), updated_at = now() WHERE id = ${Number(inv.id)}`.catch(() => {});
+    await reply(`שלום${first ? " " + first : ""}! אתה כבר רשום לוועידת נתיבים ✓ (מספר הרשמה ${regNo(att.id)})\n📅 ${VEIDA_WHEN_SHORT}\nנתראה!`, meta);
+    return true;
+  }
+  const role = String(inv.role || "").trim();
+  const owner = String(inv.owner || "").trim();
+  const body = [
+    `שלום ${name}${role ? `, ${role}` : ""} 👋`,
+    owner ? `${owner} הזמין אותך לוועידת נתיבים 🎉` : "שמחים שבחרת להירשם לוועידת נתיבים 🎉",
+    `📅 ${VEIDA_WHEN_SHORT}`,
+    "",
+    "כדי להשלים את ההרשמה – תגיע לבד או עם מלווה?",
+  ].join("\n");
+  await sendJoinButtons(p.phoneKey, body, [{ id: COMPANION_NO, label: "רק אני" }, { id: COMPANION_YES, label: "עם מלווה" }],
+    Number(row.id), p.log, "השב *2* אם רק אתה, או *1* אם תגיע עם מלווה.");
+  return true;
+}
+
+/**
+ * Registers the person behind an invitation row to its event (like a manual
+ * add): confirmation to them, a WhatsApp note to the admins, the invitee
+ * board updated. Returns null when it failed (they were told; support alerted).
+ */
+async function registerFromRow(row: any, p: { phoneKey: string; senderName: string | null; supportPhone: () => Promise<string | null>; log: Log },
+  reply: (t: string) => Promise<any>, adminNote: string, role = ""): Promise<{ attendeeId: number; already: boolean } | null> {
+  const name = (row.name && greetingName(row.first_name)) ? row.name : (p.senderName || row.name || "נרשם מוואטסאפ");
+  try {
+    const [res] = await sql`SELECT * FROM register_event_attendee(${row.event_id}, ${name}, ${row.phone}, '', 'whatsapp', null::uuid, null::jsonb, null::jsonb, 0, false)`;
+    const attendeeId = Number(res.attendee_id);
+    await sql`UPDATE event_outreach SET status = 'registered', attendee_id = ${attendeeId}, replied_at = now(), updated_at = now() WHERE id = ${row.id}`;
+    if (row.invitee_id) await sql`UPDATE veida_invitees SET status = 'registered', attendee_id = COALESCE(attendee_id, ${attendeeId}), updated_at = now() WHERE id = ${row.invitee_id}`.catch(() => {});
+    if (role && !res.already_registered) await sql`UPDATE event_attendees SET registration_answers = COALESCE(registration_answers, '{}'::jsonb) || ${JSON.stringify({ role_org: role, via: "whatsapp" })}::jsonb WHERE id = ${attendeeId}`.catch(() => {});
+    if (!res.already_registered) {
+      const ev = { id: row.event_id, name: row.event_name, date: row.event_date, time: row.event_time, location: row.event_location, page_design: row.page_design };
+      const ok = await sendRegistrationConfirmation({ event: ev, attendeeId, name, phone: row.phone, guest: null, waitlisted: !!res.is_waitlisted, template: "outreach-confirmation" });
+      await p.log("out", ok ? "[אישור הרשמה נשלח]" : "[אישור הרשמה נכשל]", OUTREACH_SENDER, "text", { outreachId: Number(row.id), attendeeId });
+      await notifyManagersOfRegistration({ event: ev, attendeeId, answers: { name: `${name} (${adminNote})` }, guest: null });
+    }
+    return { attendeeId, already: !!res.already_registered };
+  } catch (e) {
+    console.error("[outreach] register failed", e instanceof Error ? e.message : e);
+    await sql`UPDATE event_outreach SET last_error = ${"הרשמה נכשלה: " + String(e instanceof Error ? e.message : e).slice(0, 200)}, replied_at = now(), updated_at = now() WHERE id = ${row.id}`.catch(() => {});
+    await reply("קיבלתי ✓ נרשום אותך ונשלח אישור בהקדם.");
+    const to = await p.supportPhone();
+    if (to) await sendWhatsApp(to, `⚠️ הרשמה מוואטסאפ נכשלה: ${name} (${row.phone}) ל${row.event_name}. צריך לרשום ידנית.`);
+    return null;
+  }
+}
+
+/** Stage join_companion: the answer to "alone or with a companion?" registers them. Returns true when handled. */
+async function handleJoinCompanion(row: any, p: { phoneKey: string; text: string; buttonId: string | null; senderName: string | null; supportPhone: () => Promise<string | null>; log: Log }): Promise<boolean> {
+  const who = row.name || p.senderName || "מוזמן";
+  const meta = { outreachId: Number(row.id), eventId: Number(row.event_id) };
+  const reply = async (t: string) => { const r = await sendWhatsApp(p.phoneKey, t); await p.log("out", t, OUTREACH_SENDER, "text", meta); return r; };
+  const a = parseCompanionAnswer(p.text, p.buttonId);
+  if (a === "other") {
+    // Unclear answer: ask once more; after that "כן"/"לא" and questions go the regular way below.
+    if (row.nudged_at || parseOutreachReply(p.text, p.buttonId) !== "other") return false;
+    await p.log("in", p.text || `[${p.buttonId}]`, who, p.buttonId ? "button" : "text", meta);
+    await sql`UPDATE event_outreach SET nudged_at = now(), updated_at = now() WHERE id = ${row.id}`;
+    await reply("רק כדי להשלים את ההרשמה 🙂 תגיע לבד או עם מלווה?\nהשב *2* אם רק אתה, או *1* אם תגיע עם מלווה.");
+    return true;
+  }
+  await p.log("in", p.text || `[${p.buttonId}]`, who, p.buttonId ? "button" : "text", meta);
+  let role = "";
+  if (row.invitee_id) { const [inv] = await sql`SELECT role FROM veida_invitees WHERE id = ${row.invitee_id}`.catch(() => [] as any[]); role = String(inv?.role || "").trim(); }
+  const note = [role, "נרשם דרך הבוט", row.inviter ? `הזמין: ${row.inviter}` : "", a === "yes" ? "מבקש להביא מלווה" : ""].filter(Boolean).join(" · ");
+  const r = await registerFromRow(row, p, reply, note, role);
+  if (!r) { await sql`UPDATE event_outreach SET stage = 'done', updated_at = now() WHERE id = ${row.id}`.catch(() => {}); return true; }
+  if (r.already) await reply(`אתה כבר רשום ✓ (מספר הרשמה ${regNo(r.attendeeId)})`);
+  await sendVeidaCalendar(Number(row.id), p.phoneKey, p.log);
+  if (a === "yes") {
+    await sql`UPDATE event_outreach SET stage = 'await_companion', updated_at = now() WHERE id = ${row.id}`;
+    await reply(COMPANION_ASK);
+  } else {
+    await sql`UPDATE event_outreach SET stage = 'done', updated_at = now() WHERE id = ${row.id}`;
+    await reply("מעולה, נתראה בוועידה! 🙏");
+  }
+  return true;
+}
+
 /**
  * Handles the message when this phone has an open invitation. Returns true
  * when the message was handled here (the webhook stops), false to let the
@@ -192,6 +327,9 @@ export async function handleOutreachReply(p: {
   if (!row) return false;
 
   const answer = parseOutreachReply(p.text, p.buttonId);
+  if (row.stage === "join_companion" && row.status === "sent" && !row.is_test) {
+    if (await handleJoinCompanion(row, p)) return true;
+  }
   if (row.stage === "ask_companion" || row.stage === "await_companion") {
     const replyC = async (text: string) => { const r = await sendWhatsApp(p.phoneKey, text); await p.log("out", text, OUTREACH_SENDER, "text", { outreachId: Number(row.id) }); return r; };
     if (await handleCompanionStage(row, p, replyC)) return true;
@@ -245,28 +383,9 @@ export async function handleOutreachReply(p: {
       await reply(`✅ (בדיקה) כאן ${first || "הנמען"} נרשם לאירוע ומקבל אישור הרשמה עם מספר. לא נרשמת באמת ולא נשלחה התראה.`);
       return true;
     }
-    const name = (row.name && greetingName(row.first_name)) ? row.name : (p.senderName || row.name || "נרשם מוואטסאפ");
-    try {
-      const [res] = await sql`SELECT * FROM register_event_attendee(${row.event_id}, ${name}, ${row.phone}, '', 'whatsapp', null::uuid, null::jsonb, null::jsonb, 0, false)`;
-      const attendeeId = Number(res.attendee_id);
-      await sql`UPDATE event_outreach SET status = 'registered', attendee_id = ${attendeeId}, replied_at = now(), updated_at = now() WHERE id = ${row.id}`;
-      if (row.invitee_id) await sql`UPDATE veida_invitees SET status = 'registered', attendee_id = COALESCE(attendee_id, ${attendeeId}), updated_at = now() WHERE id = ${row.invitee_id}`.catch(() => {});
-      const ev = { id: row.event_id, name: row.event_name, date: row.event_date, time: row.event_time, location: row.event_location, page_design: row.page_design };
-      if (res.already_registered) {
-        await reply(`אתה כבר רשום ✓ (מספר הרשמה ${regNo(attendeeId)})\nנתראה ${place}!`);
-      } else {
-        const ok = await sendRegistrationConfirmation({ event: ev, attendeeId, name, phone: row.phone, guest: null, waitlisted: !!res.is_waitlisted, template: "outreach-confirmation" });
-        await p.log("out", ok ? "[אישור הרשמה נשלח]" : "[אישור הרשמה נכשל]", OUTREACH_SENDER, "text", { outreachId: Number(row.id), attendeeId });
-        await notifyManagersOfRegistration({ event: ev, attendeeId, answers: { name: `${name} (מהזמנה בוואטסאפ)` }, guest: null });
-        if (veida) await afterVeidaRsvp(Number(row.id), p.phoneKey, p.log);
-      }
-    } catch (e) {
-      console.error("[outreach] register failed", e instanceof Error ? e.message : e);
-      await sql`UPDATE event_outreach SET last_error = ${"הרשמה נכשלה: " + String(e instanceof Error ? e.message : e).slice(0, 200)}, replied_at = now(), updated_at = now() WHERE id = ${row.id}`.catch(() => {});
-      await reply("קיבלתי ✓ נרשום אותך ונשלח אישור בהקדם.");
-      const to = await p.supportPhone();
-      if (to) await sendWhatsApp(to, `⚠️ הרשמה מהזמנת וואטסאפ נכשלה: ${who} (${row.phone}) ל${row.event_name}. צריך לרשום ידנית.`);
-    }
+    const r = await registerFromRow(row, p, reply, "מהזמנה בוואטסאפ");
+    if (r?.already) await reply(`אתה כבר רשום ✓ (מספר הרשמה ${regNo(r.attendeeId)})\nנתראה ${place}!`);
+    else if (r && veida) await afterVeidaRsvp(Number(row.id), p.phoneKey, p.log);
     return true;
   }
 

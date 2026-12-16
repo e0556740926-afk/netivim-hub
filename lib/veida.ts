@@ -68,3 +68,24 @@ export function whenLine(e:{date?:unknown;time?:string|null;location?:string|nul
  const iso=isoDate(e.date)
  return [iso?`יום ${weekday(iso)}, ${hebrewDate(iso)} (${shortDate(iso)})`:'',e.time?`בשעה ${e.time}`:'',e.location||''].filter(Boolean).join(' · ')
 }
+
+// ── Invite from the invitee board → registration through the bot ──────
+/** The official WhatsApp number of the bot (wa.me form). */
+export const VEIDA_BOT_PHONE=(process.env.NEXT_PUBLIC_WA_BOT_PHONE||'972559647983').replace(/\D/g,'')
+/** The text that the bot link types for the invitee; the bot recognises it and starts the registration. */
+export const VEIDA_JOIN_PREFILL='היי, אני רוצה להירשם לוועידת נתיבים'
+export const VEIDA_WHEN_SHORT='יום שלישי, י״ט בטבת (29.12) · אולם צהלה, רמת השרון'
+export function veidaJoinLink(){return `https://wa.me/${VEIDA_BOT_PHONE}?text=${encodeURIComponent(VEIDA_JOIN_PREFILL)}`}
+/** The message a staff member sends from their own phone (board's WhatsApp button). No sender name: fits everyone. */
+export function veidaInviteMessage(v:{name:string;owner?:string|null}){
+ const first=v.name.trim().split(/\s+/)[0]||''
+ const owner=String(v.owner||'').trim()
+ return [
+  `שלום${first?' '+first:''},`,
+  owner?`${owner} הזמין אותך לוועידת נתיבים – מפגש השותפים שלנו מכל הארץ 🎉`:'הוזמנת לוועידת נתיבים – מפגש השותפים שלנו מכל הארץ 🎉',
+  `📅 ${VEIDA_WHEN_SHORT}`,
+  '',
+  'להרשמה מהירה – לוחצים על הקישור ושולחים את ההודעה שנפתחת 👇',
+  veidaJoinLink(),
+ ].join('\n')
+}

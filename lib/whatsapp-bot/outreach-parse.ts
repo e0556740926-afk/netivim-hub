@@ -1,4 +1,5 @@
 import { normalize } from "./parse";
+import { VEIDA_JOIN_PREFILL } from "@/lib/veida";
 
 /**
  * Event outreach (personal WhatsApp invitation with "register me" buttons).
@@ -20,6 +21,14 @@ export const JOIN_PREFILL = "היי, אשמח לשמוע על יום החשיפ�
 export function isJoinLinkText(text: string | null | undefined): boolean {
   const t = normalize(text || "").replace(/[.!,?׳"'🎓]+/gu, " ").replace(/\s+/g, " ").trim();
   return t.length <= 80 && /יום ה?חשיפה/.test(t) && /(אשמח|לשמוע|הרשמה|להירשם|פרטים|מעוניין)/.test(t);
+}
+/** True for the conference bot link's prefilled text (VEIDA_JOIN_PREFILL, also lightly edited). */
+export function isVeidaJoinText(text: string | null | undefined): boolean {
+  const raw = normalize(text || "");
+  if (raw === normalize(VEIDA_JOIN_PREFILL)) return true;
+  const t = raw.replace(/[.!,?׳"']+/g, " ").replace(/\s+/g, " ").trim();
+  if (/(לבטל|ביטול|מבטל|לא רוצה|לא אוכל|איפה|מתי|כתובת)/.test(t)) return false;
+  return t.length <= 80 && /ו?ועיד(ת|ה)/.test(t) && /(להירשם|הרשמה|לרשום|רוצה|אשמח|מעוניין)/.test(t);
 }
 const INFO = new Set(["פרטים", "פרטים נוספים", "עוד פרטים", "מידע", "מידע נוסף"]);
 

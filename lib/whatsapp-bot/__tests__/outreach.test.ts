@@ -46,3 +46,28 @@ describe("join link", () => {
     expect(parseOutreachReply("פרטים נוספים")).toBe("info");
   });
 });
+
+import { isVeidaJoinText } from "../outreach-parse";
+import { VEIDA_JOIN_PREFILL, veidaInviteMessage, veidaJoinLink } from "@/lib/veida";
+
+describe("conference bot link", () => {
+  it("recognises the prefilled text and light edits", () => {
+    expect(isVeidaJoinText(VEIDA_JOIN_PREFILL)).toBe(true);
+    expect(isVeidaJoinText("היי אני רוצה להירשם לועידת נתיבים!")).toBe(true);
+    expect(isVeidaJoinText("אשמח להירשם לוועידה")).toBe(true);
+  });
+  it("ignores cancellations, questions and other events", () => {
+    expect(isVeidaJoinText("אני רוצה לבטל את ההרשמה לוועידה")).toBe(false);
+    expect(isVeidaJoinText("איפה הוועידה? רוצה להירשם")).toBe(false);
+    expect(isVeidaJoinText("היי, אשמח לשמוע על יום החשיפה לאקדמיה 🎓")).toBe(false);
+    expect(isVeidaJoinText("רק אני")).toBe(false);
+  });
+  it("builds a sender-neutral invitation with the bot link", () => {
+    const m = veidaInviteMessage({ name: "משה כהן", owner: "עידן גרסון" });
+    expect(m.startsWith("שלום משה,")).toBe(true);
+    expect(m).toContain("עידן גרסון הזמין אותך לוועידת נתיבים");
+    expect(m).toContain(veidaJoinLink());
+    expect(veidaJoinLink()).toBe(`https://wa.me/972559647983?text=${encodeURIComponent(VEIDA_JOIN_PREFILL)}`);
+    expect(veidaInviteMessage({ name: "משה", owner: "" })).toContain("הוזמנת לוועידת נתיבים");
+  });
+});
