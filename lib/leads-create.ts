@@ -15,19 +15,11 @@ export type Actor = { id?: number; name?: string; email?: string } | null;
  * Silfrus (Salesforce) sync. Used by POST /api/leads and the WhatsApp bot.
  */
 export async function createLead(d: any, me: Actor): Promise<{ lead?: any; duplicate?: { id: number; name: string } }> {
-  // Duplicate check — phone or id_number (upgrade proposal §2.1 extends
-  // this from phone-only to also match id_number, matching the
-  // reference system's "ת.ז + טלפון" combined check).
-  if (d.phone || d.id_number) {
-    const dup = d.id_number
-      ? await sql`SELECT id, name FROM leads WHERE phone = ${d.phone || ''} OR id_number = ${d.id_number} LIMIT 1`
-      : await sql`SELECT id, name FROM leads WHERE phone = ${d.phone} LIMIT 1`;
-    if (dup.length) return { duplicate: dup[0] as any };
-  }
-  // New Salesforce flow (Make scenario): check Salesforce BEFORE saving.
-  // Already there (same phone / ID number) → rejected in both places.
-  // Not there → the scenario opens the Contact + "תהליך ייעוץ" and answers
-  // with its id, which is stored on the lead below. If Make can't be reached
+  // No duplicate blocking (decided 17.12.2026): a lead that already exists
+  // here or in Salesforce is entered again. The Make scenario opens a new
+  // "תהליך ייעוץ" on the existing Salesforce contact (or a new contact +
+  // process) and answers with the process id, which is stored on the lead
+  // below so the daily status sync keeps working. If Make can't be reached
   // the lead is still saved (best-effort; the daily status sync links it later).
   const toSalesforce = d.source === "link" || d.source === "manual";
   let sfResult: LeadScenarioResult | null = null;
@@ -40,13 +32,19 @@ export async function createLead(d: any, me: Actor): Promise<{ lead?: any; dupli
         sender = (cr[0] as any)?.name || "";
       }
       const [firstName, ...rest] = String(d.name || "").trim().split(/\s+/);
+      // Campaign = the event the lead came from (both categories reach Salesforce: source "מערכת שטח" + this campaign).
+      let campaign = String(d.campaign || "");
+      if (!campaign && d.event_id) {
+        try { const [ev] = await sql`SELECT name FROM events WHERE id=${d.event_id} LIMIT 1`; campaign = (ev as any)?.name || ""; } catch { /* best-effort */ }
+      }
       const r = await sendToLeadScenario({
         firstName: firstName || d.name || "", lastName: rest.join(" "),
         phone: d.phone, email: d.email || "", idNumber: d.id_number || "",
         age: d.age || "", city: d.city || "", notes: d.notes || "", ownerName: sender,
+        campaign, medium: d.medium || (d.event_id ? "אירוע" : ""),
       });
-      if (r.exists) return { duplicate: { id: 0, name: "איש קשר שכבר קיים בסילפרוס" } };
-      sfResult = r;
+      sfResult = r; // an old-style {exists:true} answer is saved and shown as "exists" — never blocks
+
     } catch (e) { console.error("[silfrus check]", e); sfResult = { ok: false, reason: String(e) }; }
   } else if (toSalesforce) {
     // No scenario configured — still save the lead, but flag it so it can be re-sent from the leads screen.

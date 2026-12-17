@@ -49,8 +49,8 @@ export async function recordSync(leadId: number, r: LeadScenarioResult): Promise
 /** Re-send one saved lead (from the leads screen). Uses the same scenario, so Salesforce de-dup still applies. */
 export async function resendLead(leadId: number): Promise<{ id: number; state: SyncState | "skipped"; error?: string | null }> {
   const rows = await sql`
-    SELECT l.id, l.name, l.phone, l.email, l.id_number, l.age, l.city, l.notes, l.owner_name, l.sf_record_id, c.name AS coord_name
-    FROM leads l LEFT JOIN coordinators c ON c.id = l.coordinator_id
+    SELECT l.id, l.name, l.phone, l.email, l.id_number, l.age, l.city, l.notes, l.owner_name, l.sf_record_id, c.name AS coord_name, e.name AS event_name
+    FROM leads l LEFT JOIN coordinators c ON c.id = l.coordinator_id LEFT JOIN events e ON e.id = l.event_id
     WHERE l.id = ${leadId} AND l.deleted_at IS NULL LIMIT 1`;
   const l = rows[0] as any;
   if (!l) return { id: leadId, state: "skipped", error: "הליד לא נמצא" };
@@ -61,6 +61,7 @@ export async function resendLead(leadId: number): Promise<{ id: number; state: S
     phone: l.phone || "", email: l.email || "", idNumber: l.id_number || "",
     age: l.age ?? "", city: l.city || "", notes: l.notes || "",
     ownerName: l.coord_name || l.owner_name || "",
+    campaign: l.event_name || "", medium: l.event_name ? "אירוע" : "",
   });
   const { state, error } = stateFromResult(r);
   await recordSync(leadId, r);

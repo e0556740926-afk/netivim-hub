@@ -152,15 +152,7 @@ export async function PATCH(req: NextRequest) {
   if (hasContact && "contact_id" in d)           set("contact_id", d.contact_id ? Number(d.contact_id) : null);
   if (!sets.length) return NextResponse.json({ error: "nothing to update" }, { status: 400 });
 
-  // Duplicate guard on phone/id change — same rule as creation.
-  if ("phone" in d || ("id_number" in d && hasId)) {
-    const phone = d.phone || "";
-    const idn = hasId ? (d.id_number || "") : "";
-    const dup = idn
-      ? await sql`SELECT id, name FROM leads WHERE id <> ${id} AND (phone = ${phone} OR id_number = ${idn}) LIMIT 1`
-      : phone ? await sql`SELECT id, name FROM leads WHERE id <> ${id} AND phone = ${phone} LIMIT 1` : [];
-    if (dup.length) return NextResponse.json({ error: "כפילות", duplicate: dup[0] }, { status: 409 });
-  }
+  // No duplicate guard on phone/id change — duplicates are allowed (17.12.2026).
 
   vals.push(id);
   const rows = await sql.query(`UPDATE leads SET ${sets.join(", ")} WHERE id = $${vals.length} RETURNING *`, vals);

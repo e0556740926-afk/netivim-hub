@@ -223,7 +223,7 @@ export default function AdminLeads() {
     return c
   }, [base, aggregate])
   // Salesforce delivery filter: "missing" = should be in Salesforce (link/manual) but isn't linked; "failed" = a send that was refused.
-  const sfMissing = (l: any) => !l.sf_record_id && (l.source === "link" || l.source === "manual") && l.sf_sync_state !== "exists"
+  const sfMissing = (l: any) => !l.sf_record_id && (l.source === "link" || l.source === "manual")
   const filteredRaw = useMemo(() => {
     let r = filterStatus ? base.filter(l => l.status === filterStatus) : base
     if (filterSf === "missing") r = r.filter(sfMissing)
@@ -625,7 +625,7 @@ export default function AdminLeads() {
             {dupBlock && <div className="lf-dup block" role="alert"><b>הליד לא נוצר:</b> הטלפון או הת״ז כבר קיימים{dupBlock.name ? ` אצל ${dupBlock.name}` : ""}. אפשר לתקן את הפרטים ולשמור שוב.</div>}
             {!dupBlock && liveDup.state === "pending" && <div className="lf-dup pending" role="status">בודק אם הפונה כבר קיים…</div>}
             {!dupBlock && liveDup.state === "done" && liveDup.matches.length > 0 && <div className="lf-dup warn" role="status">התאמה אפשרית: {liveDup.matches.map((m: any) => m.name).join(", ")}. כדאי לוודא שזה לא אותו אדם לפני שמירה.</div>}
-            {!dupBlock && liveDup.state === "failed" && <div className="lf-dup pending" role="status">לא ניתן היה לבדוק כפילות כרגע. המערכת תבדוק שוב בשמירה.</div>}
+            {!dupBlock && liveDup.state === "failed" && <div className="lf-dup pending" role="status">לא ניתן היה לבדוק כפילות כרגע. אפשר לשמור בכל מקרה.</div>}
           </fieldset>
           <fieldset className="lf-section">
             <legend>אחריות ומקור</legend>
@@ -674,7 +674,7 @@ export default function AdminLeads() {
           <button type="button" className="lw-btn" onClick={() => { setEditing(false); setEditErr(""); setEdit(editFrom(openLead)) }}>ביטול</button>
         </> : <>
           {openLead.phone && <a className="lw-btn" href={waLink(openLead.phone)} target="_blank" rel="noopener noreferrer" style={{ color: "#1d6a3f" }}>WhatsApp</a>}
-          {canBulk && !openLead.sf_record_id && openLead.sf_sync_state !== "exists" && (openLead.source === "link" || openLead.source === "manual") &&
+          {canBulk && !openLead.sf_record_id && (openLead.source === "link" || openLead.source === "manual") &&
             <button type="button" className="lw-btn" disabled={bulkBusy} onClick={() => resendToSf([openLead.id])}>{bulkBusy ? "שולח…" : "שליחה לסילפרוס"}</button>}
           {canWrite && <button type="button" className="lw-btn lw-btn-primary" onClick={() => { setEdit(editFrom(openLead)); setEditing(true) }}>עריכה</button>}
           {canWrite && <button type="button" className="lw-btn lw-btn-danger" onClick={() => { if (confirm(`למחוק את ${openLead.name}? אפשר לבטל מיד אחרי המחיקה.`)) deleteLead(openLead) }}>מחיקה</button>}

@@ -23,6 +23,10 @@ interface SilfrusLeadArgs {
   arrivalChannel?: string;
   event?: string;
   referrerName?: string;
+  /** Campaign shown in Salesforce "תוכן הקמפיין" (utm_content__c) — e.g. the event's name. */
+  campaign?: string;
+  /** Salesforce "אמצעי הפצה" (utm_medium__c) — e.g. "אירוע". */
+  medium?: string;
 }
 
 export type LeadScenarioResult = { ok: boolean; reason?: string; sfId?: string; exists?: boolean; contactId?: string };
@@ -51,6 +55,8 @@ export async function sendToLeadScenario(a: SilfrusLeadArgs, url = LEAD_WEBHOOK_
         notes: a.notes || "",
         sender: a.ownerName || "",
         referral_source: "מערכת שטח",
+        campaign: a.campaign || "",
+        medium: a.medium || "",
       }),
       signal: AbortSignal.timeout(8_000),
     });

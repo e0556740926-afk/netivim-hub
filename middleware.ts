@@ -74,6 +74,7 @@ const PATH_TO_MODULE: [string, string][] = [
   ["/api/leads", "leads"],
   ["/api/contacts", "contacts"],
   ["/api/events", "events"],
+  ["/api/attendees", "events"],      // registrants page; moving to leads is manager-only inside the route
   ["/api/tasks", "tasks"],
   ["/api/newsletter/audiences", "newsletters"],
   ["/api/messaging", "newsletters"],      // messaging center; finer view/edit/send checks in lib/messaging/server.ts

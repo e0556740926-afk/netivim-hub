@@ -42,6 +42,7 @@ export function menuFor(kind: ShellKind, u: U): MenuGroup[] {
     { title: "כלי עבודה", items: [
       { label: "יומן", sub: "סדר יום, חודש וחיבור ליומן", path: "/coord/calendar", icon: "calendar" },
       { label: "אירועים", sub: "המפגשים וההתקדמות שלך", path: "/coord/events", icon: "event" },
+      { label: "נרשמים לאירועים", sub: "כל הנרשמים, חיפוש וייצוא", path: "/coord/attendees", icon: "people" },
       { label: "מרכז ידע", sub: "תסריטי שיחה, סרטונים ומצגות", path: "/coord/knowledge", icon: "report" },
       { label: "עמותות ומוסדות", sub: "פרטי ארגונים ואנשי הקשר שלהם", path: "/coord/contacts?view=organizations", icon: "org" },
       { label: "הקישור האישי שלי", sub: "פניות שמגיעות עם השיוך שלך", path: "/coord/link", icon: "link" },
@@ -57,6 +58,7 @@ export function menuFor(kind: ShellKind, u: U): MenuGroup[] {
     field.push({ label: "עמותות ומוסדות", sub: "המאגר המשותף של הארגונים", path: "/admin/contacts?view=organizations", icon: "org" })
   }
   if (can(u, "events")) field.push({ label: "אירועים", sub: "מעקב ואישור אירועים", path: "/admin/events", icon: "event" })
+  if (can(u, "events") && u?.role !== "viewer") field.push({ label: "נרשמים לאירועים", sub: "כל הנרשמים, ייצוא והעברה ללידים", path: "/admin/attendees", icon: "people" })
   if (can(u, "reports")) {
     field.push({ label: "ניהול רכזים", sub: "רכזים, יעדים ודיווחי פעילות", path: "/admin/reports", icon: "team" })
     field.push({ label: "שגרות", sub: "ניהול שגרות העבודה", path: "/admin/routines", icon: "repeat" })

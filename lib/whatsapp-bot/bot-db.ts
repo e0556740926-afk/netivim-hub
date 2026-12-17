@@ -145,18 +145,9 @@ export function makeBotDeps(opts: { userPhone: string; instancePhone?: string | 
       }
     },
 
-    async findLeadDuplicate(user, phone, idNumber) {
-      const forms = phoneForms(phone);
-      const id = idNumber ? padId(idNumber) : "";
-      const rows = await sql`
-        SELECT id, name, coordinator_id FROM leads
-        WHERE deleted_at IS NULL AND (
-          (${forms.length > 0} AND regexp_replace(COALESCE(phone,''), '\\D', '', 'g') = ANY(${forms}))
-          OR (${id !== ""} AND COALESCE(id_number,'') <> '' AND lpad(regexp_replace(id_number, '\\D', '', 'g'), 9, '0') = ${id})
-        ) LIMIT 1`;
-      const r = (rows as any[])[0];
-      if (!r) return null;
-      return { name: r.name, mine: !isCoord(user) || Number(r.coordinator_id) === user.coordinator_id };
+    async findLeadDuplicate(_user, _phone, _idNumber) {
+      // Duplicate leads are allowed (17.12.2026) — the bot never blocks on them.
+      return null;
     },
 
     async createLead(user, l: LeadDraft) {

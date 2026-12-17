@@ -18,6 +18,7 @@ const GROUPS:{key:string;label:string;items:Item[]}[]=[
   {label:"לידים",path:"/admin/leads",icon:"lead"},
   {label:"אנשי קשר ושותפים",path:"/admin/contacts",icon:"people"},
   {label:"אירועים",path:"/admin/events",icon:"event",badgeKey:"pending"},
+  {label:"נרשמים לאירועים",path:"/admin/attendees",icon:"people"},
   {label:"ניהול רכזים",path:"/admin/reports",icon:"team",badgeKey:"missingReports"},
   {label:"שגרות",path:"/admin/routines",icon:"repeat"},
   {label:"לוח מובילים",path:"/admin/leaderboard",icon:"trophy"},

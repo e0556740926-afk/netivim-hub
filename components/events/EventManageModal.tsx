@@ -94,6 +94,7 @@ export default function EventManageModal({ event, onClose, onChanged, initialTab
       </div>
 
       {tab==='channels'&&event?<ChannelsPanel eventId={event.id}/>:tab==='botinfo'&&event?<BotInfoEditor eventId={event.id}/>:tab==='invites'&&event?<InvitesPanel eventId={event.id}/>:tab==='registration'&&event?<EventRegistrationBuilder key={event.id} event={event}/>:tab === "attendees" ? <>
+        {event&&<div className="flex justify-end mb-2"><button type="button" onClick={()=>router.push(`${user?.role==="coordinator"?"/coord":"/admin"}/attendees?event=${event.id}`)} className="text-xs font-bold text-[#28634e] underline">לעמוד הנרשמים המלא: סינון, ייצוא והעברה ללידים ←</button></div>}
         <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2 mb-3">
           <input value={newAttendee.name} onChange={e=>setNewAttendee(a=>({...a,name:e.target.value}))} placeholder="שם *" className={InputClass}/>
           <input value={newAttendee.phone} onChange={e=>setNewAttendee(a=>({...a,phone:e.target.value}))} placeholder="טלפון" className={InputClass}/>
