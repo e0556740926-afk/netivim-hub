@@ -117,6 +117,10 @@ async function sendViaTemplate(row: any, phoneKey: string, ev: any): Promise<{ o
     const g = first || greeting(row.name, first).replace(/^הרב /, "") || "";
     opts = { params: [g || "חברים"], headerImage: `${APP_URL}/veida/reveal-2.jpg` };
     body = `[תבנית veida_reveal_2] נתיב שני נחשף ✨ שבוע טוב ${g}…`;
+  } else if (tpl === "veida_reveal_3") {
+    const g = first || greeting(row.name, first).replace(/^הרב /, "") || "";
+    opts = { params: [g || "חברים"], headerImage: `${APP_URL}/veida/reveal-3.jpg` };
+    body = `[תבנית veida_reveal_3] נתיב שלישי נחשף – מסע נתיבים · שבוע טוב ${g}…`;
   } else if (tpl === "academy_day_invite") {
     // Styled general invitation to the academy exposure day: {{1}} first name; image header; yes / no quick replies.
     const g = first || "";
@@ -151,7 +155,7 @@ async function sendViaTemplate(row: any, phoneKey: string, ev: any): Promise<{ o
 }
 
 /** Rows that are only an announcement (no buttons): after sending they are closed, so replies go to the regular bot. */
-const BROADCAST_TEMPLATES = new Set(["veida_reveal_2", "academy_day_reminder", "academy_day_today"]);
+const BROADCAST_TEMPLATES = new Set(["veida_reveal_2", "veida_reveal_3", "academy_day_reminder", "academy_day_today"]);
 /** On the official number several people per run (a burst is fine there); on Green one, to keep that number safe. */
 const PER_RUN_CLOUD = 12;
 
