@@ -257,5 +257,7 @@ export default async () => {
 };
 
 export const config: Config = {
-  schedule: "* * * * *",
+  // Every 15 minutes on the same minutes as the other daytime jobs (:00/:15/:30/:45), so they share one
+  // DB wake-up and Neon can scale to zero in between. Every minute kept the compute awake all day (free-plan CU-hours).
+  schedule: "*/15 * * * *",
 };
