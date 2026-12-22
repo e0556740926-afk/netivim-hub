@@ -38,7 +38,9 @@ export default function Sidebar({onClose}:{onClose?:()=>void}){
  const [open,setOpen]=useState<Record<string,boolean>>({field:true,manage:true})
  useEffect(()=>{
   let disposed=false
-  async function load(){try{
+  // Badges refresh only while the tab is visible (and on returning to it): a background tab
+  // polling every minute kept the Neon compute awake around the clock.
+  async function load(){if(document.visibilityState!=="visible")return;try{
    const res=await fetch("/api/dashboard");if(!res.ok)return
    const d=await res.json(),today=new Date().toLocaleDateString("en-CA",{timeZone:"Asia/Jerusalem"})
    if(disposed)return
@@ -46,7 +48,9 @@ export default function Sidebar({onClose}:{onClose?:()=>void}){
     late:(d.tasks||[]).filter((t:any)=>t.status!=="done"&&t.due_date&&String(t.due_date).slice(0,10)<today).length,
     missingReports:Math.max(0,(d.coordinators||[]).length-new Set((d.reports||[]).map((r:any)=>r.coordinator_id)).size)})
   }catch{/* Badges are secondary; never block navigation on a failed refresh. */}}
-  load();const timer=setInterval(load,60000);return()=>{disposed=true;clearInterval(timer)}
+  const onVisible=()=>{if(document.visibilityState==="visible")load()}
+  load();const timer=setInterval(load,600000);document.addEventListener("visibilitychange",onVisible)
+  return()=>{disposed=true;clearInterval(timer);document.removeEventListener("visibilitychange",onVisible)}
  },[])
  function nav(item:Item){const active=path===item.path||path.startsWith(item.path+"/");return <Link key={item.path} href={item.path} onClick={onClose} className="ui-nav-link" aria-current={active?"page":undefined}>
   <Icon name={item.icon} size={18}/><span>{item.label}</span>{item.badgeKey&&badges[item.badgeKey]>0&&<span className="ui-nav-badge">{badges[item.badgeKey]>99?"99+":badges[item.badgeKey]}</span>}
