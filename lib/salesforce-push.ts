@@ -1,5 +1,6 @@
 import sql from "@/lib/db";
 import { hasColumn } from "@/lib/schema";
+import { campaignFromNotes } from "@/lib/portal-lead";
 import { sendToLeadScenario, type LeadScenarioResult } from "@/lib/silfrus";
 
 /**
@@ -61,7 +62,7 @@ export async function resendLead(leadId: number): Promise<{ id: number; state: S
     phone: l.phone || "", email: l.email || "", idNumber: l.id_number || "",
     age: l.age ?? "", city: l.city || "", notes: l.notes || "",
     ownerName: l.coord_name || l.owner_name || "",
-    campaign: l.event_name || "", medium: l.event_name ? "אירוע" : "",
+    campaign: l.event_name || campaignFromNotes(l.notes), medium: l.event_name ? "אירוע" : "",
   });
   const { state, error } = stateFromResult(r);
   await recordSync(leadId, r);

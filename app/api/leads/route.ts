@@ -10,6 +10,7 @@ import { currentUser } from "@/lib/auth-server";
 import { createLead } from "@/lib/leads-create";
 import { isValidIsraeliId, israeliIdError } from "@/lib/israeli-id";
 import { recordMarketingConsent } from "@/lib/privacy";
+import { buildPortalLead, portalLeadSource } from "@/lib/portal-lead";
 
 export async function GET(req: NextRequest) {
   const me = await currentUser(req);
@@ -76,7 +77,15 @@ export async function GET(req: NextRequest) {
 
 
 export async function POST(req: NextRequest) {
-  const d = await req.json();
+  let d = await req.json();
+  // Portal pages (/portal/…): rebuilt server-side, so nothing else the visitor sends is used.
+  const isPortal = d?.portal_slug != null;
+  if (isPortal) {
+    if (d.website) return NextResponse.json({ ok: true }); // hidden field — only bots fill it
+    const p = buildPortalLead(d);
+    if ("error" in p) return NextResponse.json({ error: p.error, field_error: p.error }, { status: 400 });
+    d = { ...p.lead, ...(await portalLeadSource()), marketing_opt_in: p.marketing };
+  }
   if (d.id_number != null && d.id_number !== "" && !isValidIsraeliId(d.id_number)) {
     return NextResponse.json({ error: israeliIdError }, { status: 400 });
   }
@@ -91,6 +100,7 @@ export async function POST(req: NextRequest) {
   // The optional mailing box on the public lead forms — recorded with its wording, even for a duplicate.
   if (optIn && !me) await recordMarketingConsent({ name: String(d.name || ""), phone: d.phone, email: d.email,
     formRef: r.lead?.id ? `lead:${r.lead.id}` : `lead-form:${d.lead_source_id || d.event_id || d.coordinator_id || "public"}`, source: "טופס השארת פרטים" });
+  if (isPortal) return NextResponse.json({ ok: true }); // the public page gets no lead record back
   if (r.duplicate) return NextResponse.json({ error: "כפילות", duplicate: r.duplicate }, { status: 409 });
   return NextResponse.json({ lead: r.lead });
 }

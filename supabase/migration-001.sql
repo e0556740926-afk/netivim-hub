@@ -1168,3 +1168,6 @@ ALTER TABLE event_attendees ADD COLUMN IF NOT EXISTS channel_id bigint;
 ALTER TABLE event_attendees ADD COLUMN IF NOT EXISTS lead_id bigint;
 ALTER TABLE event_attendees ADD COLUMN IF NOT EXISTS lead_converted_at timestamptz;
 CREATE INDEX IF NOT EXISTS event_attendees_lead_id_idx ON event_attendees(lead_id);
+
+-- 2026-12-24: leads from the public portal pages (/portal/...) carry this source
+INSERT INTO lead_sources (label, slug) SELECT 'פורטל נתיבים', 'portal' WHERE NOT EXISTS (SELECT 1 FROM lead_sources WHERE slug = 'portal' OR label = 'פורטל נתיבים');
