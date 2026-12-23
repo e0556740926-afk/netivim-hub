@@ -89,6 +89,24 @@ export async function cloudCall(path: string, body?: any, timeoutMs = 10000): Pr
     return { ok: false, status: 0, data: null, error: e?.name === "AbortError" ? "timeout" : String(e).slice(0, 300) };
   } finally { clearTimeout(t); }
 }
+/** Uploads a sample image for a template header (Meta's resumable upload) and returns its handle. Never throws. */
+export async function uploadTemplateImage(imageUrl: string, timeoutMs = 15000): Promise<{ handle?: string; error?: string }> {
+  const token = process.env.WA_CLOUD_TOKEN;
+  const app = process.env.WA_CLOUD_APP_ID || "1140503758900850"; // public app id of "Netivim Bot"
+  if (!token) return { error: "no_config" };
+  try {
+    const img = await fetch(imageUrl, { signal: AbortSignal.timeout(timeoutMs) });
+    if (!img.ok) return { error: `image ${img.status}` };
+    const bytes = await img.arrayBuffer();
+    const start = await cloudCall(`${app}/uploads?file_length=${bytes.byteLength}&file_type=image/jpeg`, {}, timeoutMs);
+    if (!start.ok || !start.data?.id) return { error: `upload session: ${start.error || "no id"}` };
+    const res = await fetch(`${GRAPH()}/${start.data.id}`, {
+      method: "POST", headers: { Authorization: `OAuth ${token}`, file_offset: "0" }, body: bytes, signal: AbortSignal.timeout(timeoutMs),
+    });
+    const data: any = await res.json().catch(() => null);
+    return data?.h ? { handle: String(data.h) } : { error: `upload: ${data?.error?.message || res.status}`.slice(0, 300) };
+  } catch (e) { return { error: String(e).slice(0, 300) }; }
+}
 export const cloudSend = (payload: any, timeoutMs?: number) => cloudCall(`${process.env.WA_CLOUD_PHONE_NUMBER_ID}/messages`, payload, timeoutMs);
 
 /** Number health, in Green API's words so the settings screen keeps working. */

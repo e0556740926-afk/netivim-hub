@@ -29,6 +29,9 @@ export default async () => {
     console.log("[wa-health] waba subscription", JSON.stringify(sub));
     const t = await syncTemplates();
     if (t.created.length || t.failed.length) await sql`INSERT INTO wa_diag (kind, note) VALUES ('templates', ${JSON.stringify(t).slice(0, 2000)})`.catch(() => {});
+    // Conference templates: keep a line in wa_diag whenever Meta changes their approval state.
+    if (t.veida) await sql`INSERT INTO wa_diag (kind, note) SELECT 'veida_templates', ${t.veida}
+      WHERE ${t.veida} IS DISTINCT FROM (SELECT note FROM wa_diag WHERE kind = 'veida_templates' ORDER BY id DESC LIMIT 1)`.catch(() => {});
   }
 
   let prev: string | null = null;

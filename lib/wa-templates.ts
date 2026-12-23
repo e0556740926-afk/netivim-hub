@@ -6,10 +6,11 @@
 // the same content as variables. syncTemplates() submits any template that
 // doesn't exist yet in the WhatsApp account (runs from wa-health / the
 // webhook handshake), so adding one here is all it takes.
-import { cloudCall, wabaId } from "./wa-cloud";
+import { cloudCall, uploadTemplateImage, wabaId } from "./wa-cloud";
 
 export type TplButton = { type: "QUICK_REPLY"; text: string } | { type: "URL"; text: string; url: string };
-export type TplDef = { name: string; body: string; example: string[]; buttons?: TplButton[]; category?: "UTILITY" | "MARKETING" };
+export type TplDef = { name: string; body: string; example: string[]; buttons?: TplButton[]; category?: "UTILITY" | "MARKETING";
+  /** Image header: path on our site of the sample picture. */ headerImage?: string; footer?: string };
 /** What a caller passes to send a template: its name, the body values and (optionally) quick-reply payloads. */
 export type TplSend = { name: string; params: string[]; quickReplies?: string[] };
 
@@ -49,27 +50,58 @@ export const STAFF_TEMPLATES: TplDef[] = [
     example: ["שבועית", "לעדכן את טבלת הלידים"], buttons: [OPEN] },
 ];
 
+const VEIDA_NAV: TplButton[] = [
+  { type: "URL", text: "ניווט ב-Waze", url: "https://waze.com/ul?ll=32.1303555,34.8299208&navigate=yes" },
+  { type: "URL", text: "ניווט ב-Google Maps", url: "https://www.google.com/maps/dir/?api=1&destination=32.1303555%2C34.8299208&destination_place_id=ChIJzcGnVrJJHRURfC-G2Yulxs4" },
+];
+const VEIDA_FOOTER = "נתיבים – מרכז הכוון";
+/** ועידת נתיבים (29.12.2026): messages to registrants, sent by wa-outreach. {{1}} = name. */
+export const VEIDA_TEMPLATES: TplDef[] = [
+  { name: "veida_details", headerImage: "/veida/invite.jpg", footer: VEIDA_FOOTER, example: ["ישראל"],
+    body: "שלום {{1}},\nהנה כל הפרטים לקראת *ועידת נתיבים תשפ״ז* ✨\n\n📅 *יום שלישי, י״ט בטבת (29.12)*\n📍 *אולם צהלה*, משה סנה 199, רמת השרון\n\n18:45 קבלת פנים\n19:15 תפילת ערבית\n19:30 פתיחת הוועידה\n\nהמקום שלך שמור. נשמח לדעת: האם ההגעה שלך מאושרת? 👇",
+    buttons: [{ type: "QUICK_REPLY", text: "מאשר/ת הגעה" }, { type: "QUICK_REPLY", text: "לא אוכל להגיע" }] },
+  { name: "veida_reminder_tomorrow", headerImage: "/veida/registration-banner.jpg", footer: VEIDA_FOOTER, example: ["ישראל"],
+    body: "שלום {{1}},\n*מחר בערב נפגשים בוועידת נתיבים* ⏰\n\n📅 יום שלישי (29.12), קבלת פנים ב-18:45\n📍 אולם צהלה, משה סנה 199, רמת השרון\n\nהמקום שלך שמור. לניווט לאולם, הכפתורים כאן למטה 👇",
+    buttons: VEIDA_NAV },
+  { name: "veida_reminder_today", headerImage: "/veida/registration-banner.jpg", footer: VEIDA_FOOTER, example: ["ישראל"],
+    body: "שלום {{1}},\n*היום זה קורה! נתראה הערב בוועידת נתיבים* ✨\n\n🕖 קבלת פנים ב-18:45, פתיחה ב-19:30\n📍 אולם צהלה, משה סנה 199, רמת השרון\n\nכדאי לצאת מוקדם בגלל העומס בכבישים. מחכים לך!",
+    buttons: VEIDA_NAV },
+];
+
 export const tpl = (name: string, params: (string | number | null | undefined)[], quickReplies?: string[]): TplSend =>
   ({ name, params: params.map(p => String(p ?? "").trim() || "—"), ...(quickReplies ? { quickReplies } : {}) });
 
-function toComponents(d: TplDef) {
-  const components: any[] = [{ type: "BODY", text: d.body, example: { body_text: [d.example] } }];
+export function toComponents(d: TplDef, headerHandle?: string) {
+  const components: any[] = [];
+  if (headerHandle) components.push({ type: "HEADER", format: "IMAGE", example: { header_handle: [headerHandle] } });
+  components.push({ type: "BODY", text: d.body, example: { body_text: [d.example] } });
+  if (d.footer) components.push({ type: "FOOTER", text: d.footer });
   if (d.buttons?.length) components.push({ type: "BUTTONS", buttons: d.buttons });
   return components;
 }
 
-/** Submits every STAFF_TEMPLATES entry that the account doesn't have yet. Never throws. */
-export async function syncTemplates(): Promise<{ ok: boolean; created: string[]; failed: { name: string; error: string }[]; existing: number }> {
-  const out = { ok: false, created: [] as string[], failed: [] as { name: string; error: string }[], existing: 0 };
+/** Submits every STAFF_TEMPLATES / VEIDA_TEMPLATES entry that the account doesn't have yet. Never throws. */
+export async function syncTemplates(): Promise<{ ok: boolean; created: string[]; failed: { name: string; error: string }[]; existing: number; veida?: string }> {
+  const out = { ok: false, created: [] as string[], failed: [] as { name: string; error: string }[], existing: 0, veida: undefined as string | undefined };
   const waba = wabaId();
   if (!waba) return out;
-  const list = await cloudCall(`${waba}/message_templates?fields=name,status&limit=250`, undefined, 10000);
+  const list = await cloudCall(`${waba}/message_templates?fields=name,status,category&limit=250`, undefined, 10000);
   if (!list.ok) { out.failed.push({ name: "*list*", error: list.error || "list failed" }); return out; }
   const have = new Set<string>((list.data?.data || []).map((t: any) => String(t.name)));
   out.existing = have.size;
-  for (const d of STAFF_TEMPLATES) {
+  // Approval state of the conference templates, so a change can be recorded in wa_diag.
+  out.veida = (list.data?.data || []).filter((t: any) => VEIDA_TEMPLATES.some(d => d.name === t.name))
+    .map((t: any) => `${t.name}:${t.status}:${t.category}`).sort().join(" ");
+  const origin = (process.env.NEXTAUTH_URL || "https://netivimportal.org").replace(/\/$/, "");
+  for (const d of [...STAFF_TEMPLATES, ...VEIDA_TEMPLATES]) {
     if (have.has(d.name)) continue;
-    const r = await cloudCall(`${waba}/message_templates`, { name: d.name, language: "he", category: d.category || "UTILITY", components: toComponents(d) }, 10000);
+    let handle: string | undefined;
+    if (d.headerImage) {
+      const up = await uploadTemplateImage(origin + d.headerImage);
+      if (!up.handle) { out.failed.push({ name: d.name, error: up.error || "image upload failed" }); continue; }
+      handle = up.handle;
+    }
+    const r = await cloudCall(`${waba}/message_templates`, { name: d.name, language: "he", category: d.category || "UTILITY", components: toComponents(d, handle) }, 10000);
     if (r.ok) out.created.push(d.name); else out.failed.push({ name: d.name, error: String(r.error || r.status) });
   }
   out.ok = out.failed.length === 0;

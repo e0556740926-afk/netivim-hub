@@ -48,6 +48,20 @@ export function parseOutreachReply(text: string | null | undefined, buttonId?: s
   return "other";
 }
 
+/** Buttons of the veida_details template (registrants confirming they are coming). */
+export const VEIDA_OK = "veida_ok";
+export const VEIDA_CANCEL = "veida_cancel";
+/** Answer to "are you coming?": a tapped button, or typed words. Digits are left to the menus that use them. */
+export function parseVeidaConfirm(text: string | null | undefined, buttonId?: string | null): "yes" | "no" | "other" {
+  if (buttonId === VEIDA_OK) return "yes";
+  if (buttonId === VEIDA_CANCEL) return "no";
+  if (buttonId || /^\s*\d/.test(String(text || ""))) return "other";
+  const t = normalize(text || "").replace(/[.!,?]+/g, "").trim();
+  if (/^(מאשר|מאשרת|מאשר\/ת) הגעה$/.test(t)) return "yes";
+  const a = parseOutreachReply(text);
+  return a === "info" ? "other" : a;
+}
+
 /** First name for the greeting; empty when the stored "name" isn't really a name. */
 export function greetingName(firstName: string | null | undefined): string {
   const f = String(firstName || "").trim();

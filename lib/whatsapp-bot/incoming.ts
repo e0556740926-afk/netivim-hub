@@ -11,7 +11,7 @@ import { getBotSettings, supportPhone } from "@/lib/whatsapp-bot/settings";
 import { renderAsText } from "@/lib/whatsapp-bot/render";
 import { EVENT_BOT_SENDER, findEventGuest, handleEventMessage } from "@/lib/whatsapp-bot/event-bot";
 import { stopPhone } from "@/lib/privacy";
-import { handleOutreachReply, handleJoinLink, handleVeidaJoin } from "@/lib/whatsapp-bot/outreach";
+import { handleVeidaConfirm, handleOutreachReply, handleJoinLink, handleVeidaJoin } from "@/lib/whatsapp-bot/outreach";
 import { isJoinLinkText, isVeidaJoinText } from "@/lib/whatsapp-bot/outreach-parse";
 
 /** "הסר" / "stop" — an opt-out, from anyone who isn't staff, handled before anything else. */
@@ -69,12 +69,14 @@ export async function processIncoming(p: {
     // its yes / no / questions are handled first — staff only for yes/no, so
     // testing it doesn't hijack their regular bot. "הסר" still goes below.
     if (input && (input.text || input.buttonId) && !(input.text && STOP_RE.test(input.text))) {
-      const handled = await handleOutreachReply({
+      const reply = {
         phoneKey, text: input.text || "", buttonId: input.buttonId, isStaff: !!user,
         senderName: senderName || null,
         supportPhone: async () => supportPhone(await getBotSettings()),
         log: (dir, text, sender, kind = "text", meta = null) => logMessage(phoneKey, dir, text, dir === "in" ? waMessageId || null : null, sender, "bot", kind, meta),
-      }).catch(e => { console.error("[wa-webhook] outreach", e instanceof Error ? e.message : e); return false; });
+      } satisfies Parameters<typeof handleOutreachReply>[0];
+      const handled = (await handleVeidaConfirm(reply).catch(e => { console.error("[wa-webhook] veida confirm", e instanceof Error ? e.message : e); return false; }))
+        || (await handleOutreachReply(reply).catch(e => { console.error("[wa-webhook] outreach", e instanceof Error ? e.message : e); return false; }));
       if (handled) return;
     }
 

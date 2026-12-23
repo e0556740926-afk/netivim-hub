@@ -12,7 +12,7 @@ import { createHash } from "crypto";
  * webhook handles the replies, see lib/whatsapp-bot/outreach.ts).
  *
  * On Green one person per run keeps the unofficial number safe (a burst of 59
- * once got it disconnected); on the official number up to 12 a run.
+ * once got it disconnected); on the official number a whole batch a run.
  * A row may name its template (conference_rsvp / veida_reveal_2) and a
  * send_after time. Not before 10:00 or after 23:00 Israel time, not on
  * Shabbat, and not while the bot is disconnected. Pause = set the rows back
@@ -121,6 +121,13 @@ async function sendViaTemplate(row: any, phoneKey: string, ev: any): Promise<{ o
     const g = first || greeting(row.name, first).replace(/^הרב /, "") || "";
     opts = { params: [g || "חברים"], headerImage: `${APP_URL}/veida/reveal-3.jpg` };
     body = `[תבנית veida_reveal_3] נתיב שלישי נחשף – מסע נתיבים · שבוע טוב ${g}…`;
+  } else if (tpl === "veida_details" || tpl === "veida_reminder_tomorrow" || tpl === "veida_reminder_today") {
+    // To conference registrants (texts in lib/wa-templates.ts). The details message asks to confirm (handleVeidaConfirm).
+    const g = greeting(row.name, first) || "לך";
+    const details = tpl === "veida_details";
+    opts = { params: [g], headerImage: `${APP_URL}/veida/${details ? "invite" : "registration-banner"}.jpg`, ...(details ? { quickReplies: ["veida_ok", "veida_cancel"] } : {}) };
+    body = details ? `[תבנית veida_details] שלום ${g}, הנה כל הפרטים לקראת ועידת נתיבים…\n[מאשר/ת הגעה | לא אוכל להגיע]`
+      : `[תבנית ${tpl}] שלום ${g}, ${tpl === "veida_reminder_today" ? "היום זה קורה! נתראה הערב" : "מחר בערב נפגשים"} בוועידת נתיבים…\n[ניווט ב-Waze | ניווט ב-Google Maps]`;
   } else if (tpl === "academy_day_invite") {
     // Styled general invitation to the academy exposure day: {{1}} first name; image header; yes / no quick replies.
     const g = first || "";
@@ -155,9 +162,12 @@ async function sendViaTemplate(row: any, phoneKey: string, ev: any): Promise<{ o
 }
 
 /** Rows that are only an announcement (no buttons): after sending they are closed, so replies go to the regular bot. */
-const BROADCAST_TEMPLATES = new Set(["veida_reveal_2", "veida_reveal_3", "academy_day_reminder", "academy_day_today"]);
-/** On the official number several people per run (a burst is fine there); on Green one, to keep that number safe. */
-const PER_RUN_CLOUD = 12;
+const BROADCAST_TEMPLATES = new Set(["veida_reveal_2", "veida_reveal_3", "academy_day_reminder", "academy_day_today", "veida_details", "veida_reminder_tomorrow", "veida_reminder_today"]);
+/** On the official number a whole reminder goes out in one run (runs are 15 minutes apart); on Green one, to keep that number safe. */
+const PER_RUN_CLOUD = 200;
+const PARALLEL = 8;
+/** Scheduled functions stop at 30s: past this, unsent rows go back to the queue for the next run. */
+const RUN_BUDGET_MS = 18000;
 
 async function processRow(row: any): Promise<string> {
   const [ev] = await sql`SELECT date FROM events WHERE id = ${row.event_id}`;
@@ -244,13 +254,20 @@ export default async () => {
     RETURNING *`;
   if (!rows.length) return Response.json({ sent: 0 });
   const out: Record<string, number> = {};
-  for (const row of rows as any[]) {
+  const started = Date.now();
+  const pending = [...(rows as any[])].sort((a, b) => Number(b.is_test) - Number(a.is_test) || Number(a.id) - Number(b.id));
+  const worker = async () => { for (let row = pending.shift(); row; row = Date.now() - started < RUN_BUDGET_MS ? pending.shift() : undefined) {
     let res = "failed";
     try { res = await processRow(row); } catch (e) {
       console.error("[wa-outreach] row", row.id, e instanceof Error ? e.message : e);
       await sql`UPDATE event_outreach SET status = 'failed', last_error = ${String(e instanceof Error ? e.message : e).slice(0, 300)}, updated_at = now() WHERE id = ${row.id}`.catch(() => {});
     }
     out[res] = (out[res] || 0) + 1;
+  } };
+  await Promise.all(Array.from({ length: cloudEnabled() ? PARALLEL : 1 }, worker));
+  if (pending.length) {
+    await sql`UPDATE event_outreach SET status = 'queued', updated_at = now() WHERE status = 'sending' AND id = ANY(${pending.map(r => Number(r.id))}::bigint[])`;
+    out.requeued = pending.length;
   }
   console.log("[wa-outreach]", JSON.stringify(out));
   return Response.json(out);

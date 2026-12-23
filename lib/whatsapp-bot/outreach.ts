@@ -10,7 +10,7 @@ import { cloudEnabled, cloudSend, cloudTo, ctaUrlPayload, buttonsPayloadCloud, i
 import { COMPANION_NO, COMPANION_YES, parseCompanionAnswer, parseCompanionDetails } from "./companion-parse";
 import { whenLine } from "@/lib/veida";
 import { regNo, VEIDA_WHEN_SHORT } from "@/lib/veida";
-import { parseOutreachReply, greetingName, OUTREACH_YES, OUTREACH_NO, OUTREACH_INFO } from "./outreach-parse";
+import { parseVeidaConfirm, parseOutreachReply, greetingName, OUTREACH_YES, OUTREACH_NO, OUTREACH_INFO } from "./outreach-parse";
 
 export const OUTREACH_SENDER = "הזמנה לאירוע";
 
@@ -243,6 +243,61 @@ export async function handleVeidaJoin(p: { phoneKey: string; text: string; sende
   ].join("\n");
   await sendJoinButtons(p.phoneKey, body, [{ id: COMPANION_NO, label: "רק אני" }, { id: COMPANION_YES, label: "עם מלווה" }],
     Number(row.id), p.log, "השב *2* אם רק אתה, או *1* אם תגיע עם מלווה.");
+  return true;
+}
+
+/**
+ * A registrant answers the veida_details message ("are you coming?"). Yes →
+ * "confirmed" on the board; no → the registration (and its companions) is
+ * cancelled, so reminders skip them. Pressing "yes" later restores it.
+ * Returns true when handled.
+ */
+export async function handleVeidaConfirm(p: { phoneKey: string; text: string; buttonId: string | null; isStaff: boolean; senderName: string | null; supportPhone: () => Promise<string | null>; log: Log }): Promise<boolean> {
+  const a = parseVeidaConfirm(p.text, p.buttonId);
+  if (a === "other" || (p.isStaff && !p.buttonId) || !(await tableReady())) return false;
+  const tail = p.phoneKey.slice(-9);
+  const [row] = await sql`SELECT * FROM event_outreach WHERE event_id = ${VEIDA_EVENT_ID} AND template = 'veida_details'
+    AND split_part(phone_tail, ':', 1) = ${tail} AND sent_at IS NOT NULL ORDER BY sent_at DESC LIMIT 1`;
+  if (!row) return false;
+  if (!p.buttonId) {
+    // Typed words count only as the first answer, and not while a newer question (companion) is open.
+    if (row.replied_at) return false;
+    const [open] = await sql`SELECT 1 AS x FROM event_outreach WHERE phone_tail = ${tail} AND updated_at > ${row.sent_at}
+      AND (stage IN ('ask_companion', 'await_companion', 'join_companion') OR (status = 'sent' AND sent_at > ${row.sent_at})) LIMIT 1`;
+    if (open) return false;
+  }
+  const meta = { outreachId: Number(row.id), eventId: VEIDA_EVENT_ID, veidaConfirm: a };
+  const reply = async (t: string) => { const r = await sendWhatsApp(p.phoneKey, t); await p.log("out", t, OUTREACH_SENDER, "text", meta); return r; };
+  await p.log("in", p.text || `[${p.buttonId}]`, row.name || p.senderName || "נרשם", p.buttonId ? "button" : "text", meta);
+  const YES_TEXT = "תודה, ההגעה שלך אושרה ✓\nנתראה ביום שלישי (29.12) ב-18:45 באולם צהלה, משה סנה 199, רמת השרון.";
+  const NO_TEXT = "תודה שעדכנת, ביטלנו את ההרשמה 🙏\nאם משהו ישתנה, אפשר ללחוץ שוב על \"מאשר/ת הגעה\" בהודעה הקודמת.";
+  if (row.is_test) {
+    await sql`UPDATE event_outreach SET replied_at = now(), updated_at = now() WHERE id = ${row.id}`;
+    await reply(`(בדיקה, שום דבר לא השתנה במערכת)\n${a === "yes" ? YES_TEXT : NO_TEXT}`);
+    return true;
+  }
+  const [att] = await sql`SELECT id, companion_of, declined_at FROM event_attendees WHERE event_id = ${VEIDA_EVENT_ID}
+    AND right(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g'), 9) = ${tail}
+    ORDER BY (declined_at IS NULL) DESC, (companion_of IS NULL) DESC, id LIMIT 1`;
+  // Gone from the list, or a companion the office turned down: a person should answer.
+  if (!att || (a === "yes" && att.declined_at && att.companion_of && row.stage !== "cancelled")) {
+    const to = await p.supportPhone();
+    if (to) await sendWhatsApp(to, `⚠️ ${row.name || p.senderName || ""} (${row.phone}) השיב "${a === "yes" ? "מאשר הגעה" : "לא אוכל להגיע"}" לוועידה, אבל אין לו הרשמה פעילה. כדאי לבדוק.`);
+    await reply(FORWARDED);
+    return true;
+  }
+  const attId = Number(att.id);
+  if (a === "yes") {
+    // Restores them, and the companions that were cancelled together with them.
+    if (att.declined_at) await sql`UPDATE event_attendees SET declined_at = NULL WHERE event_id = ${VEIDA_EVENT_ID}
+      AND (id = ${attId} OR (companion_of = ${attId} AND declined_at = (SELECT declined_at FROM event_attendees WHERE id = ${attId})))`;
+  } else {
+    await sql`UPDATE event_attendees SET declined_at = now() WHERE event_id = ${VEIDA_EVENT_ID} AND (id = ${attId} OR companion_of = ${attId}) AND declined_at IS NULL`;
+  }
+  await sql`UPDATE event_outreach SET stage = ${a === "yes" ? "confirmed" : "cancelled"}, attendee_id = ${attId}, replied_at = now(), updated_at = now() WHERE id = ${row.id}`;
+  if (!att.companion_of) await sql`UPDATE veida_invitees SET status = ${a === "yes" ? "confirmed" : "declined"}, updated_at = now()
+    WHERE event_id = ${VEIDA_EVENT_ID} AND deleted_at IS NULL AND (attendee_id = ${attId} OR right(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g'), 9) = ${tail})`.catch(() => {});
+  await reply(a === "yes" ? YES_TEXT : NO_TEXT);
   return true;
 }
 
