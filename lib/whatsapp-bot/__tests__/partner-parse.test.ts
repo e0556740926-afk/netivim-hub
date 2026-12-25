@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { isPartnerJoinText, PARTNER_JOIN_PREFILL, partnerCommand, cityIn, coordinatorForCity, splitRoleOrg, israeliMobile, validEmail, stageOf, referralDecision, parseAge } from "../partner-parse";
+import { partnerApproval, isPartnerJoinText, PARTNER_JOIN_PREFILL, partnerCommand, cityIn, coordinatorForCity, splitRoleOrg, israeliMobile, validEmail, stageOf, referralDecision, parseAge } from "../partner-parse";
 
 describe("partners bot parsing", () => {
   it("recognises the join link text, also edited", () => {
@@ -56,5 +56,10 @@ describe("partners bot parsing", () => {
     expect(referralDecision("אשר 12")).toEqual({ ok: true, id: 12 });
     expect(referralDecision("לא רלוונטי 12")).toEqual({ ok: false, id: 12 });
     expect(referralDecision("אשר")).toBeNull();
+  });
+  it("reads the coordinator's approval of a waiting partner", () => {
+    expect(partnerApproval("", "pp_ok:45")).toEqual({ id: 45 });
+    expect(partnerApproval("אשר שותף 45")).toEqual({ id: 45 });
+    expect(partnerApproval("אשר 45")).toBeNull();
   });
 });

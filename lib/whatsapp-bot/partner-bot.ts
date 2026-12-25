@@ -13,7 +13,9 @@ import { KB, answerQuestion, faqByIndex, trackBySlug, trackOverview, normalizeHe
 export type ListRow = { id: string; title: string; description?: string };
 export type PartnerReply = BotReply & { list?: { button: string; rows: ListRow[] } };
 
-export type Partner = { id: number; name: string; role: string; org: string; city: string; email: string; phone: string; coordinatorId: number | null };
+export type Partner = { id: number; name: string; role: string; org: string; city: string; email: string; phone: string; coordinatorId: number | null;
+  /** Full access: invited to the Netivim conference, or approved by the coordinator. Otherwise waiting for the coordinator. */
+  active: boolean };
 export type Coordinator = { id: number; name: string; phone: string };
 export type PartnerDraft = {
   join?: { name?: string; role?: string; org?: string; city?: string; address?: string; email?: string };
@@ -34,6 +36,7 @@ export interface PartnerDeps {
   /** Netivim's own contact when there is no coordinator (the support number). */
   office(): Promise<{ name: string; phone: string }>;
   savePartner(p: Required<NonNullable<PartnerDraft["join"]>>): Promise<Partner>;
+  /** The coordinator hears about a new partner — with an "approve" button when the partner is waiting for approval. */
   notifyNewPartner(p: Partner, c: Coordinator | null): Promise<void>;
   createReferral(p: Partner, r: Required<NonNullable<PartnerDraft["ref"]>>, coordinatorId: number | null): Promise<number>;
   notifyReferral(id: number, p: Partner, r: Required<NonNullable<PartnerDraft["ref"]>>, c: Coordinator | null): Promise<void>;
@@ -68,6 +71,26 @@ const BUTTON_COMMAND: Record<string, PartnerCommand> = {
 const first = (n: string) => String(n || "").trim().split(/\s+/)[0] || "";
 const phoneOut = (p: string) => String(p || "").replace(/^\+?972/, "0").replace(/^(\d{3})(\d{7})$/, "$1-$2");
 const fmtDate = (iso: string) => { const d = new Date(iso); return isNaN(+d) ? "" : `${d.getDate()}.${d.getMonth() + 1}`; };
+
+/** What the bot offers once access opens — shown to partners still waiting for their coordinator. */
+export const CAPABILITIES = [
+  "📚 מידע על כל המסלולים – ישיבות הסדר, מכינות, שירות קרבי ותומכ״ל, טכנולוגי, אקדמי ותיכוניות – ותשובות לשאלות",
+  "🤝 הפניית בחורים לרכז שלך, ישר מהוואטסאפ",
+  "📬 סטטוס ועדכונים על כל בחור שהפנית",
+  "📞 קשר ישיר לרכז האזורי שלך",
+].join("\n");
+
+function pendingText(name: string, coord: Coordinator | null, office: { phone: string } | null, fresh: boolean) {
+  return [
+    fresh ? `הפרטים התקבלו ✓ תודה, ${first(name)}!` : `שלום ${first(name)} 🙂 ההצטרפות שלך ממתינה לרכז.`,
+    coord ? `הרכז האזורי שלך, *${coord.name}*${coord.phone ? ` (${phoneOut(coord.phone)})` : ""}, ייצור איתך קשר בקרוב.`
+      : `צוות נתיבים ייצור איתך קשר בקרוב${office?.phone ? ` (${phoneOut(office.phone)})` : ""}.`,
+    "אחרי השיחה ייפתח לך הבוט, ותקבל כאן הודעה.",
+    "",
+    "*מה מחכה לך בבוט שותפי נתיבים:*",
+    CAPABILITIES,
+  ].join("\n");
+}
 
 export const MENU_TEXT = (name: string) => [
   `שלום${first(name) ? " " + first(name) : ""} 👋 כאן הבוט של *שותפי נתיבים*.`,
@@ -164,6 +187,11 @@ export async function handlePartnerTurn(
   // ── the join link ──
   if (ctx.joinText && !JOIN_STATES.has(state)) {
     if (partner) {
+      if (!partner.active) {
+        const c = await deps.coordinator(partner.coordinatorId, partner.city);
+        go("idle", { text: pendingText(partner.name, c, c ? null : await deps.office(), false) });
+        return done();
+      }
       say({ text: `אתה כבר חלק מקהילת שותפי נתיבים ✓` });
       go("menu", menuReply(partner.name));
       return done();
@@ -179,7 +207,7 @@ export async function handlePartnerTurn(
 
   if (cmd === "cancel") {
     delete draft.join; delete draft.ref;
-    if (!partner) { state = "idle"; say({ text: "בוטל. אפשר להצטרף בכל זמן דרך הקישור 🙂" }); return done(); }
+    if (!partner || !partner.active) { state = "idle"; say({ text: partner ? "בוטל." : "בוטל. אפשר להצטרף בכל זמן דרך הקישור 🙂" }); return done(); }
     say({ text: "בוטל." });
     go("menu", menuReply(partner.name));
     return done();
@@ -224,6 +252,11 @@ export async function handlePartnerTurn(
         await deps.notifyNewPartner(saved, coord);
         delete draft.join;
         const office = coord ? null : await deps.office();
+        if (!saved.active) {
+          await deps.setSession("idle", draft, saved.id);
+          replies.push({ text: pendingText(saved.name, coord, office, true) });
+          return replies;
+        }
         say({ text: [
           `נרשמת לקהילת שותפי נתיבים ✓ ברוך הבא, ${first(saved.name)}!`,
           coord ? `הרכז האזורי שלך: *${coord.name}*${coord.phone ? ` – ${phoneOut(coord.phone)}` : ""}. הוא קיבל הודעה ויצור איתך קשר.`
@@ -239,6 +272,14 @@ export async function handlePartnerTurn(
     }
   }
   if (!partner) return null;
+
+  // ── waiting for the coordinator: no tools yet, just what's coming ──
+  if (!partner.active) {
+    if (/^(תודה|תודה רבה|אוקי|ok|סבבה|מעולה|👍|🙏)$/i.test(text)) return done();
+    const c = await deps.coordinator(partner.coordinatorId, partner.city);
+    go("idle", { text: pendingText(partner.name, c, c ? null : await deps.office(), false) });
+    return done();
+  }
 
   // ── referring a young man ──
   const coordOf = () => deps.coordinator(partner.coordinatorId, partner.city);

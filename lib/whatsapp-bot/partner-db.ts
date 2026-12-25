@@ -41,17 +41,36 @@ export async function partnerFlowActive(phoneKey: string): Promise<boolean> {
   } catch { return false; }
 }
 
-function partnerOf(r: any): Partner {
-  return { id: Number(r.id), name: r.name || "", role: r.role || "", org: r.org || "", city: r.city || "", email: r.email || "", phone: r.phone || "", coordinatorId: r.coordinator_id != null ? Number(r.coordinator_id) : null };
+function partnerOf(r: any, active: boolean): Partner {
+  return { id: Number(r.id), name: r.name || "", role: r.role || "", org: r.org || "", city: r.city || "", email: r.email || "", phone: r.phone || "", coordinatorId: r.coordinator_id != null ? Number(r.coordinator_id) : null, active };
 }
 
-/** A partner contact by WhatsApp number (type = partner, not deleted). */
+/** Invited to the Netivim conference (on the invitee board) — these get the bot right away. */
+export async function isConferenceInvitee(phoneKey: string): Promise<boolean> {
+  try {
+    const [r] = await sql`SELECT 1 AS x FROM veida_invitees WHERE deleted_at IS NULL
+      AND right(regexp_replace(COALESCE(phone,''), '\\D', '', 'g'), 9) = ${tailOf(phoneKey)} LIMIT 1`;
+    return !!r;
+  } catch { return false; }
+}
+
+/**
+ * A partner contact by WhatsApp number (type = partner, not deleted).
+ * active = invited to the conference, or approved by the coordinator (contacts.partner_status = 'active').
+ */
 export async function findPartnerByPhone(phoneKey: string): Promise<Partner | null> {
   try {
-    const [r] = await sql`SELECT id, name, role, org, city, email, phone, coordinator_id FROM contacts
-      WHERE type = 'partner' AND deleted_at IS NULL AND right(regexp_replace(COALESCE(phone,''), '\\D', '', 'g'), 9) = ${tailOf(phoneKey)}
-      ORDER BY id DESC LIMIT 1`;
-    return r ? partnerOf(r) : null;
+    const hasStatus = await hasColumn("contacts", "partner_status");
+    const [r] = hasStatus
+      ? await sql`SELECT id, name, role, org, city, email, phone, coordinator_id, partner_status FROM contacts
+          WHERE type = 'partner' AND deleted_at IS NULL AND right(regexp_replace(COALESCE(phone,''), '\\D', '', 'g'), 9) = ${tailOf(phoneKey)}
+          ORDER BY id DESC LIMIT 1`
+      : await sql`SELECT id, name, role, org, city, email, phone, coordinator_id FROM contacts
+          WHERE type = 'partner' AND deleted_at IS NULL AND right(regexp_replace(COALESCE(phone,''), '\\D', '', 'g'), 9) = ${tailOf(phoneKey)}
+          ORDER BY id DESC LIMIT 1`;
+    if (!r) return null;
+    const active = r.partner_status === "active" || (await isConferenceInvitee(phoneKey));
+    return partnerOf(r, active);
   } catch { return null; }
 }
 
@@ -155,7 +174,8 @@ export function makePartnerDeps(phoneKey: string): PartnerDeps {
       const coord = coordinatorForCity(j.city, all);
       const district = districtForCity(j.city);
       const phone = "0" + tail;
-      const [hasAddress, hasJoined] = await Promise.all([hasColumn("contacts", "address"), hasColumn("contacts", "joined_via")]);
+      const [hasAddress, hasJoined, hasStatus] = await Promise.all([hasColumn("contacts", "address"), hasColumn("contacts", "joined_via"), hasColumn("contacts", "partner_status")]);
+      const invited = await isConferenceInvitee(phoneKey);
       const note = `הצטרף לשותפי נתיבים דרך בוט הוואטסאפ${j.address && j.address !== j.city ? ` · כתובת: ${j.address}` : ""}`;
       // The same number may already be a contact (any type): it becomes a partner, its details refreshed.
       const [existing] = await sql`SELECT id, coordinator_id, notes FROM contacts WHERE deleted_at IS NULL
@@ -176,10 +196,20 @@ export function makePartnerDeps(phoneKey: string): PartnerDeps {
       }
       if (hasAddress && j.address) await sql`UPDATE contacts SET address = ${j.address} WHERE id = ${row.id}`.catch(() => {});
       if (hasJoined) await sql`UPDATE contacts SET joined_via = 'whatsapp_bot', joined_at = COALESCE(joined_at, now()) WHERE id = ${row.id}`.catch(() => {});
-      logAudit({ entityType: "contact", entityId: row.id, action: existing ? "update" : "create", actorName: "בוט שותפים", summary: `הצטרף לשותפי נתיבים: ${j.name}` });
-      return partnerOf(row);
+      // Conference invitees are in at once; everyone else waits for the coordinator (an approval stays).
+      const status = invited || row.partner_status === "active" ? "active" : "pending";
+      if (hasStatus) await sql`UPDATE contacts SET partner_status = ${status} WHERE id = ${row.id}`.catch(() => {});
+      logAudit({ entityType: "contact", entityId: row.id, action: existing ? "update" : "create", actorName: "בוט שותפים", summary: `הצטרף לשותפי נתיבים: ${j.name}${status === "pending" ? " (ממתין לאישור רכז)" : ""}` });
+      return partnerOf(row, status === "active");
     },
     async notifyNewPartner(p, c) {
+      if (!p.active) {
+        const body = `🤝 *שותף חדש ממתין לאישורך* #${p.id}\n\n*${p.name}*\n${[p.role, p.org].filter(Boolean).join(", ") || "—"}\n📍 ${p.city || "—"}\n📞 ${phoneOut(p.phone)}\n\nצור איתו קשר, ואחרי השיחה אשר כדי לפתוח לו את הבוט.${c ? "" : "\n(לא נמצא רכז לאזור.)"}`;
+        const t = tpl("partner_pending", [p.name, [p.role, p.org].filter(Boolean).join(", "), p.city, phoneOut(p.phone)], [`pp_ok:${p.id}`]);
+        const to = c?.phone || await officePhone();
+        if (to) await notifyWithButtons(to, body, [{ id: `pp_ok:${p.id}`, label: "✅ אשר כשותף" }], t, `לאישור השב: *אשר שותף ${p.id}*`);
+        return;
+      }
       const body = `🤝 *שותף חדש הצטרף*\n\n*${p.name}*\n${[p.role, p.org].filter(Boolean).join(", ") || "—"}\n📍 ${p.city || "—"}\n📞 ${phoneOut(p.phone)}\n\n${c ? "השותף שויך אליך. כדאי ליצור איתו קשר ולהכיר." : "לא נמצא רכז לאזור – כדאי לשייך במערכת (אנשי קשר)."}`;
       const t = tpl("partner_joined", [p.name, [p.role, p.org].filter(Boolean).join(", "), p.city, phoneOut(p.phone)]);
       if (c?.phone) { try { await waNotify(sql as any, c.phone, body, t); } catch { /* best-effort */ } }
@@ -211,6 +241,26 @@ export function makePartnerDeps(phoneKey: string): PartnerDeps {
       return notifyOffice(body);
     },
   };
+}
+
+/**
+ * The coordinator (or a manager) approves a partner who joined and is
+ * waiting: the bot opens for them, and they get a message saying so.
+ */
+export async function approvePartner(user: BotUser, contactId: number): Promise<string> {
+  if (!(await hasColumn("contacts", "partner_status"))) return "האישור עוד לא מופעל במערכת.";
+  const [c] = await sql`SELECT id, name, phone, coordinator_id, partner_status FROM contacts WHERE id = ${contactId} AND type = 'partner' AND deleted_at IS NULL LIMIT 1`;
+  if (!c) return `לא מצאתי שותף מספר ${contactId}.`;
+  if (user.role !== "admin" && !(user.coordinator_id && Number(c.coordinator_id) === Number(user.coordinator_id)))
+    return "השותף הזה משויך לרכז אחר.";
+  if (c.partner_status === "active") return `${c.name} כבר מאושר ✓`;
+  await sql`UPDATE contacts SET partner_status = 'active', status = CASE WHEN status IN ('initial','cold') THEN 'active' ELSE status END WHERE id = ${contactId}`;
+  logAudit({ entityType: "contact", entityId: contactId, action: "update", actorId: user.id, actorName: user.name, summary: `אושר כשותף נתיבים: ${c.name}` });
+  if (c.phone && !(await isSuppressed(c.phone))) {
+    const text = `✅ *הבוט של שותפי נתיבים נפתח לך*\n\nשלום ${first(c.name)}, ${user.name} אישר את ההצטרפות שלך.\nמעכשיו אפשר לקבל כאן מידע על המסלולים, להפנות בחורים ולעקוב אחריהם.\n\nכתוב *תפריט* כדי להתחיל.`;
+    try { await waNotify(sql as any, c.phone, text, tpl("partner_approved", [first(c.name) || c.name, user.name], ["p_menu"])); } catch { /* best-effort */ }
+  }
+  return `✅ ${c.name} אושר כשותף, והבוט נפתח לו. הוא קיבל הודעה.`;
 }
 
 /** Tells the partner where a referral stands (and remembers the stage, so the daily check doesn't repeat it). */

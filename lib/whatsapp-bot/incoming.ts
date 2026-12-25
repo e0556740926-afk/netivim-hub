@@ -14,8 +14,8 @@ import { stopPhone } from "@/lib/privacy";
 import { handleVeidaConfirm, handleOutreachReply, handleJoinLink, handleVeidaJoin } from "@/lib/whatsapp-bot/outreach";
 import { isJoinLinkText, isVeidaJoinText } from "@/lib/whatsapp-bot/outreach-parse";
 import { handlePartnerTurn } from "@/lib/whatsapp-bot/partner-bot";
-import { decideReferral, findPartnerByPhone, makePartnerDeps, partnerFlowActive, partnerTablesReady, sendPartnerReply } from "@/lib/whatsapp-bot/partner-db";
-import { isPartnerJoinText, partnerCommand, PARTNER_SENDER, referralDecision } from "@/lib/whatsapp-bot/partner-parse";
+import { approvePartner, decideReferral, findPartnerByPhone, makePartnerDeps, partnerFlowActive, partnerTablesReady, sendPartnerReply } from "@/lib/whatsapp-bot/partner-db";
+import { isPartnerJoinText, partnerApproval, partnerCommand, PARTNER_SENDER, referralDecision } from "@/lib/whatsapp-bot/partner-parse";
 
 /** "הסר" / "stop" — an opt-out, from anyone who isn't staff, handled before anything else. */
 const STOP_RE = /^\s*(הסר|הסירו|הסרה|להסיר|הסר אותי|הסרה מרשימת התפוצה|stop|unsubscribe)\s*[.!]?\s*$/i;
@@ -82,6 +82,14 @@ export async function processIncoming(p: {
 
     // A coordinator / manager answering a partner's referral (button, template quick reply, or "אשר 12").
     if (user && input && (input.text || input.buttonId)) {
+      const a = partnerApproval(input.text, input.buttonId);
+      if (a) {
+        await logMessage(phoneKey, "in", input.text || `[${input.buttonId}]`, waMessageId || null, user.name, "bot", input.kind, { partnerId: a.id });
+        const text = await approvePartner(user, a.id);
+        const r = await sendWhatsApp(phoneKey, text);
+        await logMessage(phoneKey, "out", text, (r as any).id || null, PARTNER_SENDER, r.ok ? "sent" : "failed");
+        return;
+      }
       const d = referralDecision(input.text, input.buttonId);
       if (d) {
         await logMessage(phoneKey, "in", input.text || `[${input.buttonId}]`, waMessageId || null, user.name, "bot", input.kind, { referralId: d.id });

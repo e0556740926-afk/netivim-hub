@@ -1204,3 +1204,5 @@ CREATE TABLE IF NOT EXISTS partner_referrals (
 CREATE INDEX IF NOT EXISTS partner_referrals_partner_idx ON partner_referrals(partner_contact_id);
 CREATE INDEX IF NOT EXISTS partner_referrals_status_idx ON partner_referrals(status);
 INSERT INTO lead_sources (label, slug) SELECT 'שותפי נתיבים', 'partners' WHERE NOT EXISTS (SELECT 1 FROM lead_sources WHERE slug = 'partners' OR label = 'שותפי נתיבים');
+-- 2026-12-25: partners bot access — conference invitees get it at once; anyone else waits for the coordinator's approval
+ALTER TABLE contacts ADD COLUMN IF NOT EXISTS partner_status text; -- pending / active (NULL = not joined through the bot)

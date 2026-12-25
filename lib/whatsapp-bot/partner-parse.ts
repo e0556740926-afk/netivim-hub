@@ -114,3 +114,11 @@ export function referralDecision(text: string | null | undefined, buttonId?: str
   if (m) return { ok: !/^(לא|דחה)/.test(m[1]), id: Number(m[2]) };
   return null;
 }
+
+/** The coordinator approving a waiting partner: a tapped button (pp_ok:45) or "אשר שותף 45". */
+export function partnerApproval(text: string | null | undefined, buttonId?: string | null): { id: number } | null {
+  const b = String(buttonId || "").match(/^pp_ok:(\d+)$/);
+  if (b) return { id: Number(b[1]) };
+  const m = clean(text || "").match(/^(?:אשר|אישור|מאשר)\s+שותף\s*#?(\d{1,7})$/);
+  return m ? { id: Number(m[1]) } : null;
+}
