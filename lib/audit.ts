@@ -2,7 +2,7 @@ import sql from "@/lib/db";
 import { hasColumn, ensureColumn } from "@/lib/schema";
 
 interface LogArgs {
-  entityType: "contact" | "lead" | "task" | "event" | "organization" | "custom_field" | "setting" | "user";
+  entityType: "contact" | "lead" | "task" | "event" | "organization" | "custom_field" | "setting" | "user" | "partner_referral";
   entityId: number;
   action: "create" | "update" | "delete" | "restore" | "view" | "login";
   actorId?: number | null;

@@ -1171,3 +1171,36 @@ CREATE INDEX IF NOT EXISTS event_attendees_lead_id_idx ON event_attendees(lead_i
 
 -- 2026-12-24: leads from the public portal pages (/portal/...) carry this source
 INSERT INTO lead_sources (label, slug) SELECT 'פורטל נתיבים', 'portal' WHERE NOT EXISTS (SELECT 1 FROM lead_sources WHERE slug = 'portal' OR label = 'פורטל נתיבים');
+
+-- 2026-12-25: שותפי נתיבים — partners join through the WhatsApp bot (contacts of type partner),
+-- refer young men to their coordinator (approved by button → a lead), and get stage updates.
+ALTER TABLE contacts ADD COLUMN IF NOT EXISTS address text;
+ALTER TABLE contacts ADD COLUMN IF NOT EXISTS joined_via text;
+ALTER TABLE contacts ADD COLUMN IF NOT EXISTS joined_at timestamptz;
+CREATE TABLE IF NOT EXISTS partner_sessions (
+  phone_tail text PRIMARY KEY,
+  contact_id bigint,
+  state text NOT NULL DEFAULT 'idle',
+  draft jsonb NOT NULL DEFAULT '{}'::jsonb,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS partner_referrals (
+  id bigserial PRIMARY KEY,
+  partner_contact_id bigint NOT NULL,
+  coordinator_id bigint,
+  name text NOT NULL,
+  phone text NOT NULL,
+  city text NOT NULL DEFAULT '',
+  age int,
+  notes text NOT NULL DEFAULT '',
+  status text NOT NULL DEFAULT 'pending', -- pending / approving / approved / rejected
+  lead_id bigint,
+  decided_by bigint,
+  decided_at timestamptz,
+  notified_stage text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS partner_referrals_partner_idx ON partner_referrals(partner_contact_id);
+CREATE INDEX IF NOT EXISTS partner_referrals_status_idx ON partner_referrals(status);
+INSERT INTO lead_sources (label, slug) SELECT 'שותפי נתיבים', 'partners' WHERE NOT EXISTS (SELECT 1 FROM lead_sources WHERE slug = 'partners' OR label = 'שותפי נתיבים');

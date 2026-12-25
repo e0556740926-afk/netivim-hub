@@ -43,6 +43,20 @@ export function buttonsPayloadCloud(to: string, body: string, buttons: { id: str
     },
   };
 }
+/** A list message (up to 10 rows; inside the 24h window). Row ids come back as list_reply ids. */
+export function listPayloadCloud(to: string, body: string, button: string, rows: { id: string; title: string; description?: string }[]) {
+  return {
+    messaging_product: "whatsapp", recipient_type: "individual", to, type: "interactive",
+    interactive: {
+      type: "list",
+      body: { text: String(body).slice(0, 1024) },
+      action: {
+        button: clip(button, 20),
+        sections: [{ rows: rows.slice(0, 10).map(r => ({ id: String(r.id).slice(0, 200), title: clip(r.title, 24), ...(r.description ? { description: clip(r.description, 72) } : {}) })) }],
+      },
+    },
+  };
+}
 /** A message with one link button (allowed inside the 24h window). */
 export function ctaUrlPayload(to: string, body: string, label: string, url: string, footer?: string) {
   return {

@@ -13,6 +13,9 @@ import { EVENT_BOT_SENDER, findEventGuest, handleEventMessage } from "@/lib/what
 import { stopPhone } from "@/lib/privacy";
 import { handleVeidaConfirm, handleOutreachReply, handleJoinLink, handleVeidaJoin } from "@/lib/whatsapp-bot/outreach";
 import { isJoinLinkText, isVeidaJoinText } from "@/lib/whatsapp-bot/outreach-parse";
+import { handlePartnerTurn } from "@/lib/whatsapp-bot/partner-bot";
+import { decideReferral, findPartnerByPhone, makePartnerDeps, partnerFlowActive, partnerTablesReady, sendPartnerReply } from "@/lib/whatsapp-bot/partner-db";
+import { isPartnerJoinText, partnerCommand, PARTNER_SENDER, referralDecision } from "@/lib/whatsapp-bot/partner-parse";
 
 /** "הסר" / "stop" — an opt-out, from anyone who isn't staff, handled before anything else. */
 const STOP_RE = /^\s*(הסר|הסירו|הסרה|להסיר|הסר אותי|הסרה מרשימת התפוצה|stop|unsubscribe)\s*[.!]?\s*$/i;
@@ -32,6 +35,36 @@ export async function logMessage(phone: string, dir: "in" | "out", body: string,
   }
 }
 
+/** A tap or word that belongs to the partners bot (its buttons, list rows or template quick reply). */
+const isPartnerButton = (id: string | null | undefined) => /^(p_|track:)/.test(String(id || ""));
+
+/**
+ * The "שותפי נתיבים" bot for this message. Returns true when it answered
+ * (false = not a partner message → the other handlers go on).
+ */
+async function runPartnerBot(phoneKey: string, input: NonNullable<IncomingInput>, senderName: string | null, waMessageId: string | null | undefined, joinText: boolean): Promise<boolean> {
+  try {
+    if (process.env.WHATSAPP_BOT_ENABLED !== "true" || !(await partnerTablesReady())) return false;
+    const settings = await getBotSettings();
+    if (!settings.enabled) return false;
+    const replies = await handlePartnerTurn(makePartnerDeps(phoneKey), { phoneKey, senderName, joinText }, { text: input.text || "", buttonId: input.buttonId });
+    if (!replies) return false;
+    await logMessage(phoneKey, "in", input.text || `[${input.buttonId}]`, waMessageId || null, senderName || "שותף", "bot", input.kind,
+      input.buttonId ? { buttonId: input.buttonId, partner: true } : { partner: true });
+    const [rate] = await sql`SELECT count(*)::int AS n FROM whatsapp_messages WHERE phone = ${phoneKey} AND direction = 'in' AND created_at > now() - interval '1 minute'`;
+    if (Number(rate?.n) > 20) return true;
+    for (const r of replies) {
+      const sent = await sendPartnerReply(phoneKey, r);
+      const shown = r.list ? `${r.text}\n[רשימה: ${r.list.rows.map(x => x.title).join(" | ")}]` : r.buttons?.length ? `${r.text}\n[${r.buttons.map(b => b.label).join(" | ")}]` : r.text;
+      await logMessage(phoneKey, "out", shown, sent.id || null, PARTNER_SENDER, sent.ok ? "sent" : "failed", r.list || r.buttons?.length ? "button" : "text", { partner: true });
+    }
+    return true;
+  } catch (e) {
+    console.error("[wa-webhook] partner bot", e instanceof Error ? e.message : e);
+    return false;
+  }
+}
+
 export async function processIncoming(p: {
   phoneKey: string; input: IncomingInput; waMessageId: string | null | undefined; senderName: string | null;
   ownPhone: string | null; rawType?: string; rawMessage?: any;
@@ -46,6 +79,27 @@ export async function processIncoming(p: {
     }
 
     const user = await findUserByPhone(phoneKey);
+
+    // A coordinator / manager answering a partner's referral (button, template quick reply, or "אשר 12").
+    if (user && input && (input.text || input.buttonId)) {
+      const d = referralDecision(input.text, input.buttonId);
+      if (d) {
+        await logMessage(phoneKey, "in", input.text || `[${input.buttonId}]`, waMessageId || null, user.name, "bot", input.kind, { referralId: d.id });
+        const text = await decideReferral(user, d.id, d.ok);
+        const r = await sendWhatsApp(phoneKey, text);
+        await logMessage(phoneKey, "out", text, (r as any).id || null, PARTNER_SENDER, r.ok ? "sent" : "failed");
+        return;
+      }
+    }
+
+    // שותפי נתיבים: the join link, a partner's tap, an open partner conversation, or a partner's explicit command —
+    // before the invitation handlers, which would otherwise take free text from anyone with an open invitation.
+    if (input && (input.text || input.buttonId) && !(input.text && STOP_RE.test(input.text))) {
+      const joinText = !input.buttonId && isPartnerJoinText(input.text);
+      let mine = joinText || isPartnerButton(input.buttonId) || (await partnerFlowActive(phoneKey));
+      if (!mine && !user && input.text && partnerCommand(input.text)) mine = !!(await findPartnerByPhone(phoneKey));
+      if (mine && (await runPartnerBot(phoneKey, input, senderName || null, waMessageId, joinText))) return;
+    }
 
     // The conference bot link (sent from the invitee board): recognised by phone, asked alone / with companion.
     if (input?.text && !input.buttonId && isVeidaJoinText(input.text)) {
@@ -163,6 +217,11 @@ export async function processIncoming(p: {
         }
         return;
       }
+    }
+
+    // Not staff: a partner (contact of type partner) gets the partners bot.
+    if (input && (input.text || input.buttonId) && (await findPartnerByPhone(phoneKey))) {
+      if (await runPartnerBot(phoneKey, input, senderName || null, waMessageId, false)) return;
     }
 
     // Not staff: keep the existing behaviour for leads only.

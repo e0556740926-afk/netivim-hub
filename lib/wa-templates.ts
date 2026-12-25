@@ -46,6 +46,14 @@ export const STAFF_TEMPLATES: TplDef[] = [
     example: ["ישיבת צוות, סיור שטח"], buttons: [OPEN] },
   { name: "daily_summary", body: "📊 *סיכום יומי*\n\n{{1}}\n\nהפירוט המלא בדשבורד.",
     example: ["📝 דיווח חסר: חיים · ⏰ באיחור: שלמה (2)"], buttons: [OPEN] },
+  // שותפי נתיבים (partners bot): a referral waiting for the coordinator, a new partner, a stage update to the partner.
+  { name: "partner_referral", body: "🤝 *הפניה משותף נתיבים*\n\n{{1}} הפנה אליך בחור:\n*{{2}}* · {{3}}\n📍 {{4}}\n📝 {{5}}\n\nלהכניס אותו כליד במערכת?",
+    example: ["משה לוי (רכז נוער)", "יוסי כהן", "050-1234567", "אלעד · בן 18", "מתעניין בישיבות הסדר"],
+    buttons: [{ type: "QUICK_REPLY", text: "אשר והכנס" }, { type: "QUICK_REPLY", text: "לא רלוונטי" }] },
+  { name: "partner_joined", body: "🤝 *שותף חדש הצטרף*\n\n*{{1}}*\n{{2}}\n📍 {{3}}\n📞 {{4}}\n\nהשותף שויך אליך – כדאי ליצור איתו קשר.",
+    example: ["משה לוי", "רכז נוער, קהילת אור החיים", "אלעד", "050-1234567"], buttons: [OPEN] },
+  { name: "partner_lead_update", body: "📬 *עדכון על בחור שהפנית*\n\n*{{1}}*: {{2}}\n\nתודה שאתה שותף של נתיבים 🙏",
+    example: ["יוסי כהן", "💬 בתהליך ייעוץ"], buttons: [{ type: "QUICK_REPLY", text: "הלידים שלי" }] },
   { name: "recurring_task", body: "🔁 *משימה חוזרת ({{1}})*\n\n*{{2}}*\n\nהמשימה נוספה לרשימה שלך במערכת.",
     example: ["שבועית", "לעדכן את טבלת הלידים"], buttons: [OPEN] },
 ];

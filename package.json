@@ -4,7 +4,8 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "build": "node scripts/build-partner-kb.mjs && next build",
+    "kb:partners": "node scripts/build-partner-kb.mjs",
     "start": "next start",
     "test": "vitest run"
   },
