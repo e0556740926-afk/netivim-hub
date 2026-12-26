@@ -118,6 +118,28 @@ export async function templateHeader(name: string): Promise<{ image?: string; pa
   };
 }
 
+/** Copies a picture into WhatsApp's media store and returns its id, for pictures Meta can't fetch by link. Never throws. */
+export async function uploadMediaFromUrl(url: string, timeoutMs = 10000): Promise<{ id?: string; error?: string }> {
+  try {
+    const img = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+    if (!img.ok) return { error: `download ${img.status}` };
+    const bytes = await img.arrayBuffer();
+    const head = new Uint8Array(bytes.slice(0, 4));
+    const type = head[0] === 0xff && head[1] === 0xd8 ? "image/jpeg" : head[0] === 0x89 && head[1] === 0x50 ? "image/png" : "";
+    const about = `${img.headers.get("content-type") || "?"} ${bytes.byteLength}B`;
+    if (!type) return { error: `not jpeg/png (${about})` };
+    const form = new FormData();
+    form.append("messaging_product", "whatsapp");
+    form.append("type", type);
+    form.append("file", new Blob([bytes], { type }), type === "image/png" ? "header.png" : "header.jpg");
+    const res = await fetch(`${GRAPH()}/${process.env.WA_CLOUD_PHONE_NUMBER_ID}/media`, {
+      method: "POST", headers: { Authorization: `Bearer ${process.env.WA_CLOUD_TOKEN}` }, body: form, signal: AbortSignal.timeout(timeoutMs),
+    });
+    const data: any = await res.json().catch(() => null);
+    return data?.id ? { id: String(data.id) } : { error: `media upload (${about}): ${data?.error?.message || res.status}`.slice(0, 300) };
+  } catch (e) { return { error: String(e).slice(0, 300) }; }
+}
+
 /** Uploads a sample image for a template header (Meta's resumable upload) and returns its handle. Never throws. */
 export async function uploadTemplateImage(imageUrl: string, timeoutMs = 15000): Promise<{ handle?: string; error?: string }> {
   const token = process.env.WA_CLOUD_TOKEN;

@@ -1,7 +1,7 @@
 import type { Config } from "@netlify/functions";
 import { neon } from "@neondatabase/serverless";
 import { sendTemplate, waCall, waConfigured } from "../../lib/wa-transport";
-import { cloudEnabled, templateHeader } from "../../lib/wa-cloud";
+import { cloudEnabled, templateHeader, uploadMediaFromUrl } from "../../lib/wa-cloud";
 import { createHash } from "crypto";
 
 /**
@@ -102,8 +102,14 @@ function greeting(name: string, firstName: string): string {
   return String(firstName || "").trim().replace(/^\?$/, "") || w[0] || "";
 }
 
-/** Looked up once per run. */
-let teaser4: ReturnType<typeof templateHeader> | undefined;
+/** Looked up once per run; Meta can't fetch its own template picture by link, so it is copied to the media store first. */
+async function loadTeaser4(): Promise<{ image?: string; paramName?: string; error?: string }> {
+  const h = await templateHeader("vaadat_netivim_teaser4");
+  if (!h.image) return h;
+  const m = await uploadMediaFromUrl(h.image);
+  return { image: m.id, paramName: h.paramName, error: m.error };
+}
+let teaser4: ReturnType<typeof loadTeaser4> | undefined;
 
 /** Template sends on the official number (conference invitation / broadcasts / academy invitation). */
 async function sendViaTemplate(row: any, phoneKey: string, ev: any): Promise<{ ok: boolean; notReady?: boolean; error?: string; id?: string; body: string; tpl: string }> {
@@ -127,7 +133,7 @@ async function sendViaTemplate(row: any, phoneKey: string, ev: any): Promise<{ o
   } else if (tpl === "vaadat_netivim_teaser4") {
     // Fourth conference teaser, created in WhatsApp Manager: its own picture is used as the header.
     const g = first || greeting(row.name, first).replace(/^הרב /, "") || "";
-    const h = await (teaser4 ??= templateHeader(tpl));
+    const h = await (teaser4 ??= loadTeaser4());
     body = `[תבנית ${tpl}] ועידת נתיבים | ביום שלישי, כולנו נפגשים · שבוע טוב ${g}…`;
     if (!h.image) return { ok: false, error: `אין תמונה בתבנית: ${h.error || ""}`, body, tpl };
     opts = { params: [g || "חברים"], headerImage: h.image, paramName: h.paramName };

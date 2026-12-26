@@ -83,7 +83,7 @@ export async function sendTemplate(phone: string | null | undefined, name: strin
   const to = cloudTo(phone);
   if (!to) return { ok: false, status: 0, data: null, error: "bad_phone" };
   const extra: any[] = [];
-  if (opts.headerImage) extra.push({ type: "header", parameters: [{ type: "image", image: { link: opts.headerImage } }] });
+  if (opts.headerImage) extra.push({ type: "header", parameters: [{ type: "image", image: /^\d+$/.test(opts.headerImage) ? { id: opts.headerImage } : { link: opts.headerImage } }] });
   (opts.quickReplies || []).forEach((payload, i) =>
     extra.push({ type: "button", sub_type: "quick_reply", index: String(i), parameters: [{ type: "payload", payload }] }));
   const payload: any = templatePayload(to, name, opts.lang || "he", opts.params || [], extra);
