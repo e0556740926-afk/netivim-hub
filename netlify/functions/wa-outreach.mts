@@ -1,7 +1,7 @@
 import type { Config } from "@netlify/functions";
 import { neon } from "@neondatabase/serverless";
 import { sendTemplate, waCall, waConfigured } from "../../lib/wa-transport";
-import { cloudEnabled } from "../../lib/wa-cloud";
+import { cloudEnabled, templateHeader } from "../../lib/wa-cloud";
 import { createHash } from "crypto";
 
 /**
@@ -102,11 +102,14 @@ function greeting(name: string, firstName: string): string {
   return String(firstName || "").trim().replace(/^\?$/, "") || w[0] || "";
 }
 
+/** Looked up once per run. */
+let teaser4: ReturnType<typeof templateHeader> | undefined;
+
 /** Template sends on the official number (conference invitation / broadcasts / academy invitation). */
 async function sendViaTemplate(row: any, phoneKey: string, ev: any): Promise<{ ok: boolean; notReady?: boolean; error?: string; id?: string; body: string; tpl: string }> {
   const first = String(row.first_name || "").trim().replace(/^\?$/, "");
   const tpl = row.template || process.env.WA_OUTREACH_TEMPLATE || "academy_invite";
-  let opts: { params: string[]; headerImage?: string; quickReplies?: string[] };
+  let opts: { params: string[]; headerImage?: string; quickReplies?: string[]; paramName?: string };
   let body: string;
   if (tpl === "conference_rsvp") {
     const g = greeting(row.name, first) || "שלום";
@@ -121,6 +124,13 @@ async function sendViaTemplate(row: any, phoneKey: string, ev: any): Promise<{ o
     const g = first || greeting(row.name, first).replace(/^הרב /, "") || "";
     opts = { params: [g || "חברים"], headerImage: `${APP_URL}/veida/reveal-3.jpg` };
     body = `[תבנית veida_reveal_3] נתיב שלישי נחשף – מסע נתיבים · שבוע טוב ${g}…`;
+  } else if (tpl === "vaadat_netivim_teaser4") {
+    // Fourth conference teaser, created in WhatsApp Manager: its own picture is used as the header.
+    const g = first || greeting(row.name, first).replace(/^הרב /, "") || "";
+    const h = await (teaser4 ??= templateHeader(tpl));
+    body = `[תבנית ${tpl}] ועידת נתיבים | ביום שלישי, כולנו נפגשים · שבוע טוב ${g}…`;
+    if (!h.image) return { ok: false, error: `אין תמונה בתבנית: ${h.error || ""}`, body, tpl };
+    opts = { params: [g || "חברים"], headerImage: h.image, paramName: h.paramName };
   } else if (tpl === "veida_details" || tpl === "veida_reminder_tomorrow" || tpl === "veida_reminder_today") {
     // To conference registrants (texts in lib/wa-templates.ts). The details message asks to confirm (handleVeidaConfirm).
     const g = greeting(row.name, first) || "לך";
@@ -162,7 +172,7 @@ async function sendViaTemplate(row: any, phoneKey: string, ev: any): Promise<{ o
 }
 
 /** Rows that are only an announcement (no buttons): after sending they are closed, so replies go to the regular bot. */
-const BROADCAST_TEMPLATES = new Set(["veida_reveal_2", "veida_reveal_3", "academy_day_reminder", "academy_day_today", "veida_details", "veida_reminder_tomorrow", "veida_reminder_today"]);
+const BROADCAST_TEMPLATES = new Set(["veida_reveal_2", "veida_reveal_3", "vaadat_netivim_teaser4", "academy_day_reminder", "academy_day_today", "veida_details", "veida_reminder_tomorrow", "veida_reminder_today"]);
 /** On the official number a whole reminder goes out in one run (runs are 15 minutes apart); on Green one, to keep that number safe. */
 const PER_RUN_CLOUD = 200;
 const PARALLEL = 8;
@@ -229,6 +239,7 @@ async function processRow(row: any): Promise<string> {
 }
 
 export default async () => {
+  teaser4 = undefined;
   if (!waConfigured()) return Response.json({ skipped: "no_config" });
   const { hour, wd } = israelNow();
   // Quiet: Shabbat (Friday from 14:00 until Saturday 18:00) and nights.

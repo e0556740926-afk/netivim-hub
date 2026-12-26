@@ -78,7 +78,7 @@ export async function cloudTextTo(db: Db, phone: string | null | undefined, text
  * back as the buttonId when tapped. headerImage = public URL for an image header.
  */
 export async function sendTemplate(phone: string | null | undefined, name: string, opts: {
-  lang?: string; params?: string[]; headerImage?: string; quickReplies?: string[];
+  lang?: string; params?: string[]; headerImage?: string; quickReplies?: string[]; paramName?: string;
 } = {}): Promise<WaResult> {
   const to = cloudTo(phone);
   if (!to) return { ok: false, status: 0, data: null, error: "bad_phone" };
@@ -86,7 +86,10 @@ export async function sendTemplate(phone: string | null | undefined, name: strin
   if (opts.headerImage) extra.push({ type: "header", parameters: [{ type: "image", image: { link: opts.headerImage } }] });
   (opts.quickReplies || []).forEach((payload, i) =>
     extra.push({ type: "button", sub_type: "quick_reply", index: String(i), parameters: [{ type: "payload", payload }] }));
-  return wrap(await cloudSend(templatePayload(to, name, opts.lang || "he", opts.params || [], extra), 15000));
+  const payload: any = templatePayload(to, name, opts.lang || "he", opts.params || [], extra);
+  // Templates with a named variable need the name next to the value.
+  if (opts.paramName) for (const c of payload.template.components || []) if (c.type === "body") c.parameters[0].parameter_name = opts.paramName;
+  return wrap(await cloudSend(payload, 15000));
 }
 
 /** Green API method names, on whichever provider is active. */

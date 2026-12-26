@@ -103,6 +103,21 @@ export async function cloudCall(path: string, body?: any, timeoutMs = 10000): Pr
     return { ok: false, status: 0, data: null, error: e?.name === "AbortError" ? "timeout" : String(e).slice(0, 300) };
   } finally { clearTimeout(t); }
 }
+/**
+ * The picture an approved template was submitted with (made by hand in WhatsApp Manager, so it isn't on our
+ * site), and the name of its body variable when the template uses named parameters. Never throws.
+ */
+export async function templateHeader(name: string): Promise<{ image?: string; paramName?: string; error?: string }> {
+  const r = await cloudCall(`${wabaId()}/message_templates?name=${encodeURIComponent(name)}&fields=name,status,components,parameter_format`);
+  const t = (r.data?.data || []).find((x: any) => x.name === name);
+  if (!r.ok || !t) return { error: r.error || "template not found" };
+  const part = (type: string) => (t.components || []).find((c: any) => c.type === type);
+  return {
+    image: part("HEADER")?.example?.header_handle?.[0],
+    paramName: String(t.parameter_format || "").toUpperCase() === "NAMED" ? part("BODY")?.example?.body_text_named_params?.[0]?.param_name : undefined,
+  };
+}
+
 /** Uploads a sample image for a template header (Meta's resumable upload) and returns its handle. Never throws. */
 export async function uploadTemplateImage(imageUrl: string, timeoutMs = 15000): Promise<{ handle?: string; error?: string }> {
   const token = process.env.WA_CLOUD_TOKEN;
